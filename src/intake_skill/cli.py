@@ -53,13 +53,13 @@ def build_parser() -> argparse.ArgumentParser:
     post = subparsers.add_parser("postprocess", help="Generate daily reports from a transcript")
     add_common_paths(post)
     post.add_argument("--date", default=today(), help="Day to postprocess as YYYYMMDD")
-    post.add_argument("--engine", choices=["mock", "codex"], default="codex")
+    post.add_argument("--engine", choices=["mock", "codex", "claude", "smart"], default="smart")
 
     run_day = subparsers.add_parser("run-day", help="Run sync, ASR, and postprocess for one day")
     add_common_paths(run_day)
     run_day.add_argument("--date", default=today(), help="Day to process as YYYYMMDD")
     run_day.add_argument("--asr-engine", choices=["mock", "mlx"], default="mlx")
-    run_day.add_argument("--postprocess-engine", choices=["mock", "codex"], default="codex")
+    run_day.add_argument("--postprocess-engine", choices=["mock", "codex", "claude", "smart"], default="smart")
     run_day.add_argument("--mock-text", default=None, help="Use this exact content for mock ASR during run-day")
     run_day.add_argument("--dry-run-sync", action="store_true", help="Plan sync only; ASR and postprocess still run against existing data")
 
@@ -89,6 +89,7 @@ def doctor_payload(source: str | None = None, data_dir: str | None = None, repo_
         "ffmpeg_available": shutil.which("ffmpeg") is not None,
         "say_available": shutil.which("say") is not None,
         "codex_available": shutil.which("codex") is not None,
+        "claude_available": shutil.which("claude") is not None,
     }
     return {
         "command": "doctor",
@@ -112,6 +113,10 @@ def run(args: argparse.Namespace) -> dict[str, object]:
         return run_postprocess(config.data_dir, args.date, engine=args.engine)
     if args.command == "run-day":
         sync_summary = sync_voice_memos(config.source_dir, config.data_dir, dry_run=args.dry_run_sync, day=args.date)
+        if args.postprocess_engine == "smart":
+            from .postprocess import run_smart_per_file
+            post_summary = run_smart_per_file(config.data_dir, args.date, asr_engine=args.asr_engine, mock_text=args.mock_text)
+            return {"command": "run-day", "day": args.date, "steps": [sync_summary, post_summary]}
         asr_summary = run_asr(config.data_dir, args.date, engine=args.asr_engine, mock_text=args.mock_text)
         post_summary = run_postprocess(config.data_dir, args.date, engine=args.postprocess_engine)
         return {"command": "run-day", "day": args.date, "steps": [sync_summary, asr_summary, post_summary]}

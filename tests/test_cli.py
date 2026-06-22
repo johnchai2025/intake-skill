@@ -18,11 +18,11 @@ def test_parser_accepts_required_commands() -> None:
     assert asr_args.mock_text == "installer text"
     assert parser.parse_args(["asr"]).engine == "mlx"
     assert parser.parse_args(["postprocess", "--engine", "codex"]).engine == "codex"
-    assert parser.parse_args(["postprocess"]).engine == "codex"
+    assert parser.parse_args(["postprocess"]).engine == "claude"
     assert parser.parse_args(["run-day", "--asr-engine", "mock", "--postprocess-engine", "mock"]).command == "run-day"
     run_day_defaults = parser.parse_args(["run-day"])
     assert run_day_defaults.asr_engine == "mlx"
-    assert run_day_defaults.postprocess_engine == "codex"
+    assert run_day_defaults.postprocess_engine == "claude"
     assert parser.parse_args(["install-cron", "--dry-run"]).dry_run is True
     dashboard_args = parser.parse_args(["dashboard", "--port", "8766"])
     assert dashboard_args.command == "dashboard"

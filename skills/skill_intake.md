@@ -2,6 +2,7 @@
 name: intake-skill
 description: >-
   Install, verify, operate, and debug the Apple Voice Memos Intake Skill via python -m intake_skill.
+  Processes each Voice Memos recording into its own Chinese analytical Markdown report.
 disable-model-invocation: true
 ---
 
@@ -13,7 +14,7 @@ Use this skill when a user asks an AI agent to install or operate the Intake Ski
 Install this repo for me: https://github.com/grapeot/intake-skill
 ```
 
-The job is complete only after the repo is cloned as a project-local skill, the local CLI is installed, tests pass, real local ASR has been installed and verified, a sample audio file has gone through sync, MLX Qwen3 ASR, and Codex postprocessing end to end, the operator has been shown where the output files are, and the operator has made an explicit choice about the optional nightly automatic run.
+The job is complete only after the repo is installed, the local CLI works, real local ASR (MLX Qwen3) has been installed and verified, a sample audio file has gone through sync → ASR → postprocessing end to end, the operator has been shown where the output files are, and the operator has made an explicit choice about the optional nightly automatic run.
 
 When talking to the operator, keep the cognitive burden low. Prefer phrases like "nightly automatic run", "runs every night", or "daily background run" instead of leading with terms such as "cron", "cron job", or "crontab". Use the technical terms only when showing exact commands, errors, or backup files. Explain setup as: "I can set this up to run once every night while your Mac is awake."
 
@@ -21,11 +22,13 @@ When talking to the operator, keep the cognitive burden low. Prefer phrases like
 
 Intake Skill is Voice Memos only. It reads files that Apple Voice Memos has already synced to the Mac. Do not add microphone recording, non-Voice-Memos sources, speaker recognition, diarization, reference voices, or participant attribution.
 
-Mock engines are retained for unit tests and explicit offline debugging. Functional setup and operation should use MLX Qwen3 ASR and Codex postprocessing by default. Before processing real Voice Memos, verify Codex with a trivial non-private prompt and validate Codex postprocessing on synthetic sample audio.
+The default and recommended postprocessing engine is **`smart`** (local `claude` CLI). It processes **each recording file independently** and writes **one Chinese analytical Markdown report per recording**, named from the recording's date plus a content-derived Chinese title. Intermediate artifacts (synced audio, transcript CSV, the per-day folder) are **deleted after processing** — only the Markdown report survives.
+
+`mock` (offline tests), `codex`, and `claude` engines are retained for unit tests, debugging, and backward compatibility, but normal operation uses `smart`. `run-day` and `postprocess` already default to `smart`.
 
 ## Install from GitHub
 
-Start in the user's current workspace and install this repo as a project-local skill, not as a standard global Codex skill. If `skills/intake-skill` already exists, inspect it rather than cloning over it.
+Start in the user's current workspace and install this repo as a project-local skill. If `skills/intake-skill` already exists, inspect it rather than cloning over it.
 
 ```bash
 mkdir -p skills
@@ -54,7 +57,7 @@ Interpret the JSON directly:
 - `checks.source_exists: true` means the configured source path exists.
 - `checks.source_is_voice_memos_default: true` means the source is the standard macOS Voice Memos container.
 - `checks.ffmpeg_available: true` is required for `.qta` conversion and reliable `.m4a` sample generation.
-- `checks.codex_available: true` is required only for Codex postprocessing.
+- `checks.claude_available: true` is required for the default `smart` postprocessing engine.
 
 The standard Voice Memos source is:
 
@@ -73,7 +76,7 @@ source .venv/bin/activate
 python -c "import mlx_qwen3_asr; print('mlx-qwen3-asr import ok')"
 ```
 
-Then force the model download and execution path by running ASR on a non-private sample through `--engine mlx`. The current CLI calls `mlx_qwen3_asr.transcribe()` with the explicit `Qwen/Qwen3-ASR-1.7B` model. A successful run should download or initialize that local Qwen ASR model and produce a non-empty `transcript_YYYYMMDD.csv` with exactly `speaker,content` columns.
+Then force the model download and execution path by running ASR on a non-private sample through `--engine mlx`. The current CLI calls `mlx_qwen3_asr.transcribe()` with the explicit `Qwen/Qwen3-ASR-1.7B` model. A successful run downloads or initializes that local Qwen ASR model and produces a non-empty `transcript_YYYYMMDD.csv` with exactly `speaker,content` columns.
 
 Before running this step, tell the user in plain language that the first transcription may take a while because the speech model may need to download or warm up locally. Do not make that pause sound like a failure.
 
@@ -91,67 +94,38 @@ export VALIDATION_SOURCE="$VALIDATION_ROOT/source"
 export VALIDATION_DATA="$VALIDATION_ROOT/data"
 mkdir -p "$VALIDATION_SOURCE" "$VALIDATION_DATA"
 python -m intake_skill make-sample-audio --output "$VALIDATION_SOURCE/sample.m4a" --seconds 3
-python -m intake_skill sync --source "$VALIDATION_SOURCE" --data-dir "$VALIDATION_DATA" --date "$VALIDATION_DAY" --dry-run
-python -m intake_skill sync --source "$VALIDATION_SOURCE" --data-dir "$VALIDATION_DATA" --date "$VALIDATION_DAY"
-python -m intake_skill asr --data-dir "$VALIDATION_DATA" --date "$VALIDATION_DAY" --engine mlx
-python - <<'PY'
-import csv
-import os
-from pathlib import Path
-
-data_dir = Path(os.environ["VALIDATION_DATA"])
-day = os.environ["VALIDATION_DAY"]
-transcript = data_dir / day / f"transcript_{day}.csv"
-with transcript.open(newline="", encoding="utf-8") as handle:
-    reader = csv.DictReader(handle)
-    rows = list(reader)
-assert reader.fieldnames == ["speaker", "content"]
-assert rows and any((row.get("content") or "").strip() for row in rows)
-print(f"ASR transcript ok: {transcript}")
-PY
-codex exec --full-auto -c model_reasoning_effort=low "Reply with exactly: intake codex ok"
-python -m intake_skill postprocess --data-dir "$VALIDATION_DATA" --date "$VALIDATION_DAY" --engine codex
+python -m intake_skill run-day --source "$VALIDATION_SOURCE" --data-dir "$VALIDATION_DATA" --date "$VALIDATION_DAY" --asr-engine mlx --postprocess-engine smart
 ```
 
 If `make-sample-audio` reports a `.wav` output instead of `.m4a`, install or fix `ffmpeg` and rerun the sample generation. Sync only processes `.m4a` and `.qta` files.
 
-Verify these artifacts exist and contain expected content:
+A successful `smart` run prints JSON with `"mode": "per-file"` and an `outputs` array of report paths. Verify:
 
-- `$VALIDATION_DATA/YYYYMMDD/YYYYMMDD_HHMM_watch.m4a`
-- `$VALIDATION_DATA/YYYYMMDD/transcript_YYYYMMDD.csv`
-- `$VALIDATION_DATA/YYYYMMDD/daily_YYYYMMDD.md`
-- `$VALIDATION_DATA/YYYYMMDD/daily_YYYYMMDD.html`
-- `$VALIDATION_DATA/YYYYMMDD/meetings/*.md`
+- The data directory root contains one Markdown file per sample recording, named `<YYYYMMDD>_<中文标题>.md`.
+- **No** per-day folder, audio, or transcript CSV remains under the data directory (intermediates are cleaned up).
+- Each report opens with `# <中文标题>`, a `*录音日期：YYYY-MM-DD*` subtitle, and the Chinese analytical sections (核心摘要 / 分层观察 / 决策与行动项 / 关键风险与未决问题 / 原话锚点).
 
-The inline Python check is part of the setup gate. Do not rely only on the ASR command exit code; confirm that the generated CSV path exists, the header is exactly `speaker,content`, and at least one `content` cell is non-empty. If you inspect the CSV in a separate shell later, use the exact `output_path` printed by the ASR JSON or re-export `VALIDATION_DATA` and `VALIDATION_DAY` first. Open the Markdown and HTML reports and confirm they reflect the sample transcript. After validation succeeds, tell the user the exact output directory and, on macOS, open it in Finder when possible:
+After validation succeeds, tell the user the exact output directory and, on macOS, open it in Finder when possible:
 
 ```bash
-open "$VALIDATION_DATA/$VALIDATION_DAY"
+open "$VALIDATION_DATA"
 ```
 
-If opening Finder fails, continue and give the user the path. If the user asks for a mock-only smoke test as a separate development check, run `run-day` with `--asr-engine mock --postprocess-engine mock`, but keep real MLX Qwen3 ASR and Codex postprocessing as the setup gate.
+If opening Finder fails, continue and give the user the path. For a fully offline smoke test, run `run-day` with `--asr-engine mock --postprocess-engine mock` (this uses the legacy day-level engine and writes `daily_*` files — it is a development check only, not the real output shape).
 
-## Validate Codex During Setup
+## Validate the smart Engine During Setup
 
-Codex uses the user's configured default model. The CLI must not pass a hardcoded `-m` model flag.
-
-Before running real Voice Memos through Codex, verify the CLI with a trivial non-private prompt:
+The `smart` engine shells out to the local `claude` CLI. Confirm it is available before processing real recordings:
 
 ```bash
-codex exec --full-auto -c model_reasoning_effort=low "Reply with exactly: intake codex ok"
+which claude
 ```
 
-If this fails, leave Codex disabled and record the exact failure. If it succeeds, continue with synthetic-sample Codex validation.
-
-Then validate Codex on the synthetic sample:
-
-```bash
-python -m intake_skill postprocess --data-dir "$VALIDATION_DATA" --date "$VALIDATION_DAY" --engine codex
-```
-
-Verify that Codex writes the same artifact contract: daily Markdown, daily HTML, and meeting-note Markdown under the requested day directory.
+If `claude` is missing, `smart` (and `claude`) postprocessing cannot run. Either install Claude Code / fix PATH, or fall back to `--postprocess-engine codex` if the operator has codex configured. Record the exact failure. The synthetic sample run above already exercises the full `smart` path; confirm it produced a titled Chinese report before moving to real audio.
 
 ## Real Voice Memos Operation
+
+> 🔴 **CHECKPOINT — 🛑 STOP before real private audio.** Do not run any command in this section until the synthetic-sample MLX + smart validation above has succeeded. Real recordings are the operator's private data: process them only after that validation passes and the operator has been shown where outputs land.
 
 Preview first:
 
@@ -162,12 +136,14 @@ python -m intake_skill sync --date YYYYMMDD --dry-run
 Inspect the JSON `items` array. Confirm sources are under the Voice Memos directory and destinations are under `data/YYYYMMDD/`. Then run the day:
 
 ```bash
-python -m intake_skill run-day --date YYYYMMDD --asr-engine mlx --postprocess-engine codex
+python -m intake_skill run-day --date YYYYMMDD --asr-engine mlx --postprocess-engine smart
 ```
 
-Use the real Voice Memos path only after the synthetic-sample MLX and Codex validation succeeds.
+`--postprocess-engine smart` is the default and may be omitted; pass it explicitly when you want to be unambiguous. Each recording for that day becomes its own `<YYYYMMDD>_<中文标题>.md` at the data-dir root, and intermediates are removed. Use the real Voice Memos path only after the synthetic-sample MLX and smart validation succeeds.
 
 ## Nightly Automatic Run
+
+> 🔴 **CHECKPOINT — 🛑 STOP before installing the nightly run.** This is the only step that modifies the user's `crontab`. Do not run `install-cron` (real, non-dry-run) until the user has explicitly confirmed this Mac should run Intake Skill every night. No confirmation → run only `--dry-run` and wait.
 
 The nightly automatic run is optional. Install it only after the user confirms this Mac should run Intake Skill every night. In user-facing conversation, describe this as "a small job that runs once each night while your Mac is awake"; do not lead with "cron".
 
@@ -190,7 +166,7 @@ Then install only after confirmation:
 python -m intake_skill install-cron
 ```
 
-The CLI also writes a timestamped backup under `logs/crontab_backup_*.txt` and appends one marked line if absent. Append only; never replace the user's existing schedule. Do not install the nightly run during tests or documentation-only changes.
+The nightly line runs `run-day --asr-engine mlx --postprocess-engine smart`. The CLI also writes a timestamped backup under `logs/crontab_backup_*.txt` and appends one marked line if absent. Append only; never replace the user's existing schedule. Do not install the nightly run during tests or documentation-only changes.
 
 Remind the operator that the nightly run works only when the Mac is awake at the scheduled time and Voice Memos is running or syncing often enough for new recordings to appear in the source directory. Also tell the operator that Voice Memos iCloud sync should be enabled if they rely on it, the Mac should be plugged in, and macOS may show a permission dialog when the schedule is installed.
 
@@ -198,7 +174,7 @@ Remind the operator that the nightly run works only when the Mac is awake at the
 
 ### `doctor` JSON shows warnings
 
-Read the specific `checks` keys. `data_parent_exists: false` means create or choose a valid parent directory. `source_exists: false` means Voice Memos has not synced locally or the source path override is wrong. `ffmpeg_available: false` affects `.qta` conversion and `.m4a` sample generation. `codex_available: false` affects only Codex postprocessing.
+Read the specific `checks` keys. `data_parent_exists: false` means create or choose a valid parent directory. `source_exists: false` means Voice Memos has not synced locally or the source path override is wrong. `ffmpeg_available: false` affects `.qta` conversion and `.m4a` sample generation. `claude_available: false` disables the default `smart` engine (and `claude`); `codex_available: false` affects only the legacy `codex` engine.
 
 ### Voice Memos source is empty
 
@@ -210,23 +186,39 @@ Install it with the user's normal package manager, then rerun `doctor`. Without 
 
 ### MLX install or model download fails
 
-Rerun `source .venv/bin/activate`, `uv pip install mlx-qwen3-asr`, and the `python -c "import mlx_qwen3_asr"` check. Then rerun ASR on the synthetic sample. If package install, import, model download, or transcribe fails, setup is blocked. Report the exact failing command and error text.
+Rerun `source .venv/bin/activate`, `uv pip install mlx-qwen3-asr`, and the `python -c "import mlx_qwen3_asr"` check. Then rerun a sample `run-day`. If package install, import, model download, or transcribe fails, setup is blocked. Report the exact failing command and error text.
 
-### ASR CSV missing or wrong schema
+### smart engine fails
 
-Confirm `data/YYYYMMDD/` contains at least one `.m4a`. Run `python -m intake_skill asr --data-dir DATA --date YYYYMMDD --engine mlx`. Open `transcript_YYYYMMDD.csv`; the header must be exactly `speaker,content`. If the header differs, treat it as a contract failure. If rows are empty, check that audio files exist and the MLX transcribe call returned text.
+`smart` requires the `claude` CLI on PATH. Run `which claude`. If missing, install Claude Code / fix PATH, or temporarily use `--postprocess-engine codex` (requires codex). A `claude CLI failed (smart postprocess)` error includes the captured stderr — read it for the underlying cause.
 
-### Codex unavailable
+### Reports not in Chinese, or output is day-level (daily_*.md / meetings/)
 
-Run `which codex` and the trivial `codex exec --full-auto -c model_reasoning_effort=low "Reply with exactly: intake codex ok"` prompt. If either fails, keep `postprocess --engine codex` disabled. Mock postprocess remains available for local validation.
+This means an old engine ran. Confirm the command used `--postprocess-engine smart` (or omitted it to use the default). The `codex`/`claude` engines produce the legacy English day-level artifacts; only `smart` produces per-recording Chinese reports.
+
+### Output files are missing
+
+Trace the `smart` pipeline: sync produces `.m4a` under `data/YYYYMMDD/`; for each audio file the engine transcribes it, writes `<YYYYMMDD>_<中文标题>.md` to the **data-dir root**, then deletes the per-day folder. If no report appears, rerun `run-day` with explicit `--data-dir`, `--source`, and `--date`, and read the JSON `outputs` array.
 
 ### Nightly Run Did Not Run
 
 Check `crontab -l` for the `# intake_skill nightly run` marker. Inspect `logs/intake_cron.log`. Confirm the repo `.venv/bin/python` path still exists, the Mac was awake, and Voice Memos had synced files before midnight. Do not reinstall the nightly run by replacing the whole schedule; rerun `install-cron --dry-run` and compare the marker.
 
-### Output files are missing
+## Anti-Patterns — Do Not
 
-Trace the pipeline in order: sync should produce `.m4a` files under `data/YYYYMMDD/`; ASR should produce `transcript_YYYYMMDD.csv`; postprocess should produce `daily_YYYYMMDD.md`, `daily_YYYYMMDD.html`, and files under `meetings/`. Rerun the first missing stage with explicit `--data-dir`, `--source`, and `--date` arguments.
+🔴 Red-line actions. Each is a real failure mode that has bitten this pipeline before; hitting any one means stop and re-check, not "work around it".
+
+| # | 🛑 Do NOT | Why / instead |
+|---|-----------|---------------|
+| 1 | Add microphone recording, non-Voice-Memos sources, speaker recognition, diarization, reference voices, or participant attribution | Out of scope by design. The CSV `speaker` column stays blank — never infer identity. |
+| 2 | Invent another intake source when the Voice Memos path is empty | Open Voice Memos, let sync finish, rerun `doctor` + `sync --dry-run`. Override with `--source` only if the user stores them elsewhere. |
+| 3 | Switch to global `pip install` | Install inside the repo `.venv` unless the user explicitly requests global. |
+| 4 | Declare setup complete based on mock engines | Setup is complete only after real MLX ASR + the `smart` path run end to end on the synthetic sample. |
+| 5 | Make the first-transcription model warm-up sound like a failure | Tell the user in plain language it may take a while the first time. |
+| 6 | Install the nightly run during tests or documentation-only changes, or without explicit user confirmation | Gate the real `install-cron` behind the CHECKPOINT in "Nightly Automatic Run". |
+| 7 | Replace the user's existing `crontab` | Append only. Reinstall via `install-cron --dry-run` + marker comparison, never by rewriting the whole schedule. |
+| 8 | Treat legacy day-level output (`daily_*.md`, `meetings/`) as the real result | Only `smart` produces the per-recording Chinese reports. English/day-level output means an old engine ran — rerun with `--postprocess-engine smart`. |
+| 9 | Run real private audio before synthetic-sample validation passes | Honor the CHECKPOINT in "Real Voice Memos Operation". |
 
 ## Command Reference
 
@@ -234,42 +226,32 @@ Trace the pipeline in order: sync should produce `.m4a` files under `data/YYYYMM
 python -m intake_skill doctor [--source PATH] [--data-dir PATH] [--repo-root PATH]
 python -m intake_skill sync [--source PATH] [--data-dir PATH] [--date YYYYMMDD] [--dry-run]
 python -m intake_skill asr [--data-dir PATH] [--date YYYYMMDD] [--engine mock|mlx] [--mock-text TEXT]
-python -m intake_skill postprocess [--data-dir PATH] [--date YYYYMMDD] [--engine mock|codex]
-python -m intake_skill run-day [--source PATH] [--data-dir PATH] [--date YYYYMMDD] [--asr-engine mock|mlx] [--postprocess-engine mock|codex] [--mock-text TEXT] [--dry-run-sync]
+python -m intake_skill postprocess [--data-dir PATH] [--date YYYYMMDD] [--engine mock|codex|claude|smart]
+python -m intake_skill run-day [--source PATH] [--data-dir PATH] [--date YYYYMMDD] [--asr-engine mock|mlx] [--postprocess-engine mock|codex|claude|smart] [--mock-text TEXT] [--dry-run-sync]
 python -m intake_skill install-cron [--repo-root PATH] [--dry-run]
 python -m intake_skill make-sample-audio --output PATH [--seconds N]
 ```
 
-All commands print JSON summaries. Prefer parsing JSON fields instead of scraping prose.
+All commands print JSON summaries. Prefer parsing JSON fields instead of scraping prose. `run-day` with `--postprocess-engine smart` runs a per-file pipeline (sync → per-recording transcribe → per-recording report) and skips the standalone day-level `asr` step.
 
 ## Artifact Contract
 
-Sync reads only `.qta` and `.m4a` files. It writes normalized audio files under:
+Sync reads only `.qta` and `.m4a` files. It writes normalized audio files under a per-day folder, named with seconds to keep same-minute recordings distinct:
 
 ```text
-data/YYYYMMDD/YYYYMMDD_HHMM_watch.m4a
+data/YYYYMMDD/YYYYMMDD_HHMMSS_watch.m4a
 ```
 
-ASR writes one CSV per day:
+The transcript CSV (header exactly `speaker,content`, `speaker` always blank — no identity inference) is an **intermediate** that the `smart` engine creates per recording and removes after use.
+
+The `smart` engine's durable output is one Chinese Markdown report per recording, written at the **data-dir root** (no per-day folder):
 
 ```text
-data/YYYYMMDD/transcript_YYYYMMDD.csv
+data/<YYYYMMDD>_<中文标题>.md
 ```
 
-The CSV header is exactly:
+Each report starts with `# <中文标题>` then `*录音日期：YYYY-MM-DD*`, followed by 核心摘要 / 分层观察 / 决策与行动项 / 关键风险与未决问题 / 原话锚点. The filename title is derived from the report's H1 and sanitized; same-day title collisions get a time-based suffix. After all recordings for a day are processed, the per-day folder (audio + transcript) is deleted — only the Markdown reports remain.
 
-```csv
-speaker,content
-```
+> Legacy engines differ: `mock`/`codex`/`claude` write day-level `daily_YYYYMMDD.md`, `daily_YYYYMMDD.html`, and `meetings/*.md` inside `data/YYYYMMDD/` and do not clean up. They exist for tests and fallback only.
 
-The `speaker` column is blank in current engines. This skill does not infer identity.
-
-Postprocess writes:
-
-```text
-data/YYYYMMDD/daily_YYYYMMDD.md
-data/YYYYMMDD/daily_YYYYMMDD.html
-data/YYYYMMDD/meetings/*.md
-```
-
-Existing synced audio destinations are skipped rather than overwritten. Nightly-run schedule backups live under `logs/crontab_backup_*.txt`; nightly-run output goes to `logs/intake_cron.log`.
+Nightly-run schedule backups live under `logs/crontab_backup_*.txt`; nightly-run output goes to `logs/intake_cron.log`.

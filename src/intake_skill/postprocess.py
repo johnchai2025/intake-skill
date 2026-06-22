@@ -3,6 +3,9 @@ from __future__ import annotations
 import csv
 import html
 import json
+import os
+import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -120,11 +123,208 @@ def run_codex_postprocess(data_dir: Path, day: str) -> dict[str, object]:
     return {"command": "postprocess", "engine": "codex", "day": day, "prompt_path": str(prompt_path)}
 
 
+def run_claude_postprocess(data_dir: Path, day: str) -> dict[str, object]:
+    """Postprocess using the local claude CLI instead of codex exec."""
+    claude_bin = shutil.which("claude")
+    if not claude_bin:
+        raise RuntimeError("claude CLI not found in PATH; install Claude Code or check PATH")
+
+    directory = data_dir / day
+    directory.mkdir(parents=True, exist_ok=True)
+
+    transcript = directory / f"transcript_{day}.csv"
+    rows = read_transcript(transcript)
+
+    template = load_codex_prompt_template()
+
+    daily_md = directory / f"daily_{day}.md"
+    daily_html = directory / f"daily_{day}.html"
+    meetings_dir = directory / "meetings"
+    meetings_dir.mkdir(parents=True, exist_ok=True)
+
+    transcript_lines = "\n".join(
+        row.get("content", "") for row in rows if row.get("content", "").strip()
+    )
+
+    daily_prompt = "\n".join([
+        template.strip(),
+        "",
+        "## Driver Instructions",
+        f"Day: {day}",
+        "Output ONLY the daily Markdown report, starting with '# Daily Intake'. No extra commentary.",
+        "",
+        "## Transcript (content only, one line per segment)",
+        transcript_lines or "(empty transcript)",
+    ])
+
+    result = subprocess.run(
+        [claude_bin, "-p", daily_prompt],
+        capture_output=True, text=True, timeout=300,
+        env={**os.environ},
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"claude CLI failed (daily report): {result.stderr[:500]}")
+
+    daily_content = result.stdout.strip()
+    daily_md.write_text(daily_content, encoding="utf-8")
+    daily_html.write_text(markdown_to_html(daily_content, f"Daily Intake {day}"), encoding="utf-8")
+
+    meeting_prompt = "\n".join([
+        f"Extract meeting-like segments from this Apple Voice Memos transcript for day {day}.",
+        "Output ONLY Markdown. If no meeting content exists, output exactly:",
+        f"# No Meeting {day}",
+        "No meeting-like segment was detected in the transcript.",
+        "Do not infer speaker identity. Do not invent facts.",
+        "",
+        "## Transcript (content only, one line per segment)",
+        transcript_lines or "(empty transcript)",
+    ])
+
+    result2 = subprocess.run(
+        [claude_bin, "-p", meeting_prompt],
+        capture_output=True, text=True, timeout=300,
+        env={**os.environ},
+    )
+    if result2.returncode != 0:
+        raise RuntimeError(f"claude CLI failed (meeting notes): {result2.stderr[:500]}")
+
+    meeting_content = result2.stdout.strip()
+    first_line = meeting_content.lower().split("\n")[0] if meeting_content else ""
+    if "no meeting" in first_line or not meeting_content:
+        meeting_path = meetings_dir / f"no_meeting_{day}.md"
+    else:
+        meeting_path = meetings_dir / f"meeting_{day}_001.md"
+    meeting_path.write_text(meeting_content, encoding="utf-8")
+
+    return {
+        "command": "postprocess",
+        "engine": "claude",
+        "day": day,
+        "outputs": [str(daily_md), str(daily_html), str(meeting_path)],
+    }
+
+
+SMART_TEMPLATE_NAME = "smart_postprocess_zh.md"
+ILLEGAL_FILENAME_CHARS = re.compile(r'[/\\:*?"<>|\n\r\t]')
+
+
+def _title_from_report(content: str) -> str:
+    """Derive a filename-safe Chinese title from the report's first H1 line."""
+    first = content.lstrip().split("\n", 1)[0]
+    title = first.lstrip("#").strip()
+    title = ILLEGAL_FILENAME_CHARS.sub("", title).strip()
+    title = re.sub(r"\s+", " ", title)
+    return (title[:30] or "录音").strip()
+
+
+def _build_smart_report(transcript_text: str, day: str, claude_bin: str) -> str:
+    """Run the Chinese analytical prompt over transcript text, return the Markdown report."""
+    template = (repo_root() / "prompts" / SMART_TEMPLATE_NAME).read_text(encoding="utf-8")
+    prompt = "\n".join([
+        template.strip(),
+        "",
+        "## 执行指令",
+        f"日期：{day}",
+        "只输出 Markdown 正文，第一行为内容标题（# 开头），不要额外说明。",
+        "",
+        "## 转录文本（每行一个片段，仅 content 列）",
+        transcript_text or "(空转录)",
+    ])
+    result = subprocess.run(
+        [claude_bin, "-p", prompt],
+        capture_output=True, text=True, timeout=300,
+        env={**os.environ},
+    )
+    if result.returncode != 0:
+        raise RuntimeError(f"claude CLI failed (smart postprocess): {result.stderr[:500]}")
+    return result.stdout.strip()
+
+
+def _unique_report_path(data_dir: Path, day: str, title: str, tiebreak: str = "") -> Path:
+    """Pick a non-colliding `<day>_<title>.md` path under data_dir (no per-day folder)."""
+    base = f"{day}_{title}"
+    candidate = data_dir / f"{base}.md"
+    if not candidate.exists():
+        return candidate
+    if tiebreak:
+        alt = data_dir / f"{base}_{tiebreak}.md"
+        if not alt.exists():
+            return alt
+    index = 2
+    while (data_dir / f"{base}_{index}.md").exists():
+        index += 1
+    return data_dir / f"{base}_{index}.md"
+
+
+def run_smart_per_file(data_dir: Path, day: str, asr_engine: str = "mlx", mock_text: str | None = None) -> dict[str, object]:
+    """Per-recording pipeline: transcribe each audio file, write one titled Chinese report each, drop intermediates."""
+    from .asr import audio_files_for_day, transcribe_one
+
+    claude_bin = shutil.which("claude")
+    if not claude_bin:
+        raise RuntimeError("claude CLI not found in PATH; install Claude Code or check PATH")
+
+    directory = data_dir / day
+    outputs: list[str] = []
+    for audio in audio_files_for_day(data_dir, day):
+        rows = transcribe_one(audio, engine=asr_engine, mock_text=mock_text)
+        transcript_text = "\n".join(r["content"] for r in rows if r["content"].strip())
+        content = _build_smart_report(transcript_text, day, claude_bin)
+        title = _title_from_report(content)
+        # source name is YYYYMMDD_HHMMSS_watch.m4a — use HHMMSS as a collision tiebreaker
+        parts = audio.stem.split("_")
+        tiebreak = parts[1] if len(parts) > 1 else ""
+        out_path = _unique_report_path(data_dir, day, title, tiebreak)
+        out_path.write_text(content, encoding="utf-8")
+        outputs.append(str(out_path))
+
+    # only the Markdown reports survive — remove synced audio + any intermediates
+    shutil.rmtree(directory, ignore_errors=True)
+    return {
+        "command": "postprocess",
+        "engine": "smart",
+        "day": day,
+        "mode": "per-file",
+        "outputs": outputs,
+    }
+
+
+def run_smart_postprocess(data_dir: Path, day: str) -> dict[str, object]:
+    """Standalone smart postprocess: one titled Chinese report from an existing combined transcript CSV."""
+    claude_bin = shutil.which("claude")
+    if not claude_bin:
+        raise RuntimeError("claude CLI not found in PATH; install Claude Code or check PATH")
+
+    directory = data_dir / day
+    transcript = directory / f"transcript_{day}.csv"
+    rows = read_transcript(transcript)
+    transcript_text = "\n".join(
+        row.get("content", "") for row in rows if row.get("content", "").strip()
+    )
+
+    content = _build_smart_report(transcript_text, day, claude_bin)
+    title = _title_from_report(content)
+    out_path = _unique_report_path(data_dir, day, title)
+    out_path.write_text(content, encoding="utf-8")
+    shutil.rmtree(directory, ignore_errors=True)
+    return {
+        "command": "postprocess",
+        "engine": "smart",
+        "day": day,
+        "mode": "combined",
+        "outputs": [str(out_path)],
+    }
+
+
 def run_postprocess(data_dir: Path, day: str, engine: str = "mock") -> dict[str, object]:
     if engine == "mock":
         return run_mock_postprocess(data_dir, day)
     if engine == "codex":
         return run_codex_postprocess(data_dir, day)
+    if engine == "claude":
+        return run_claude_postprocess(data_dir, day)
+    if engine == "smart":
+        return run_smart_postprocess(data_dir, day)
     raise ValueError(f"unsupported postprocess engine: {engine}")
 
 

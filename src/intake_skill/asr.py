@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import fcntl
 import importlib
 import json
 from pathlib import Path
@@ -81,12 +82,75 @@ def run_mlx_asr(data_dir: Path, day: str) -> dict[str, object]:
     }
 
 
-def run_asr(data_dir: Path, day: str, engine: str = "mock", mock_text: str | None = None) -> dict[str, object]:
+def transcribe_one(path: Path, engine: str = "mlx", mock_text: str | None = None) -> list[dict[str, str]]:
+    """Transcribe a single audio file, returning speaker/content rows (per-file pipeline)."""
     if engine == "mock":
-        return run_mock_asr(data_dir, day, mock_text=mock_text)
+        return [{"speaker": "", "content": mock_text or f"Mock transcript for {path.name}."}]
     if engine == "mlx":
-        return run_mlx_asr(data_dir, day)
+        mlx_qwen3_asr = importlib.import_module("mlx_qwen3_asr")
+        transcribe = cast(Any, mlx_qwen3_asr).transcribe
+        result = transcribe(
+            str(path),
+            model=QWEN_ASR_MODEL,
+            verbose=False,
+            return_timestamps=False,
+            return_chunks=True,
+        )
+        chunks = cast(list[dict[str, object]], getattr(result, "chunks", None) or [])
+        return [
+            {"speaker": "", "content": str(chunk.get("text", "")).strip()}
+            for chunk in chunks
+            if str(chunk.get("text", "")).strip()
+        ]
     raise ValueError(f"unsupported ASR engine: {engine}")
+
+
+def _transcript_is_current(data_dir: Path, day: str) -> bool:
+    """Return True if the transcript CSV is newer than every audio file for that day."""
+    output = transcript_path(data_dir, day)
+    if not output.exists():
+        return False
+    files = audio_files_for_day(data_dir, day)
+    if not files:
+        return False
+    return output.stat().st_mtime >= max(f.stat().st_mtime for f in files)
+
+
+def run_asr(data_dir: Path, day: str, engine: str = "mock", mock_text: str | None = None) -> dict[str, object]:
+    # Idempotency: skip if transcript already reflects current audio files.
+    if _transcript_is_current(data_dir, day):
+        return {
+            "command": "asr",
+            "engine": engine,
+            "day": day,
+            "status": "skipped",
+            "reason": "transcript already up-to-date",
+            "output_path": str(transcript_path(data_dir, day)),
+        }
+
+    # Concurrency lock: prevent two ASR processes running for the same day.
+    # Closing the file descriptor automatically releases the flock.
+    lock_path = day_dir(data_dir, day) / ".asr.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("w") as lock_file:
+        try:
+            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return {
+                "command": "asr",
+                "engine": engine,
+                "day": day,
+                "status": "skipped",
+                "reason": "another ASR process is already running for this day",
+            }
+        if engine == "mock":
+            result: dict[str, object] = run_mock_asr(data_dir, day, mock_text=mock_text)
+        elif engine == "mlx":
+            result = run_mlx_asr(data_dir, day)
+        else:
+            raise ValueError(f"unsupported ASR engine: {engine}")
+    lock_path.unlink(missing_ok=True)
+    return result
 
 
 def dumps_summary(summary: dict[str, object]) -> str:

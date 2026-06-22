@@ -30,7 +30,7 @@ def recording_day(path: Path) -> str:
 def destination_for(source: Path, data_dir: Path) -> Path:
     stamp = recording_timestamp(source)
     day = stamp.strftime("%Y%m%d")
-    name = f"{stamp.strftime('%Y%m%d_%H%M')}_watch.m4a"
+    name = f"{stamp.strftime('%Y%m%d_%H%M%S')}_watch.m4a"
     return data_dir / day / name
 
 
