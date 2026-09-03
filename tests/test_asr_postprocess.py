@@ -150,3 +150,31 @@ def test_codex_postprocess_uses_configured_default_model(tmp_path: Path, monkeyp
     assert command[:3] == ["codex", "exec", "--full-auto"]
     assert "-m" not in command
     assert command[3:5] == ["-c", "model_reasoning_effort=low"]
+
+
+def test_strip_preamble_drops_commentary_before_first_heading() -> None:
+    # claude -p sometimes prefixes its response with meta-commentary even when
+    # told to output only the Markdown body. Anything before the first '# '
+    # heading must be dropped, or it corrupts both the saved file and the
+    # title derived from its first line.
+    heading = "引擎验证录音"
+    raw = (
+        "This appears to be a template/prompt file rather than an actual "
+        "conversational request.\n\nI'll follow the instructions.\n\n"
+        f"# {heading}\n*录音日期：2026-09-03*\n\n## 核心摘要\n\n内容。\n"
+    )
+    cleaned = postprocess._strip_preamble(raw)  # type: ignore[attr-defined]
+    assert cleaned.startswith(f"# {heading}")
+    assert "template" not in cleaned
+
+
+def test_strip_preamble_is_noop_when_report_already_starts_clean() -> None:
+    raw = "# 标题\n*录音日期：2026-09-03*\n\n## 核心摘要\n\n内容。"
+    assert postprocess._strip_preamble(raw) == raw  # type: ignore[attr-defined]
+
+
+def test_title_from_report_ignores_preamble_via_strip_preamble() -> None:
+    title = "真实标题"
+    raw = f"闲聊几句后再开始。\n\n# {title}\n正文\n"
+    cleaned = postprocess._strip_preamble(raw)  # type: ignore[attr-defined]
+    assert postprocess._title_from_report(cleaned) == title  # type: ignore[attr-defined]

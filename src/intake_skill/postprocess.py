@@ -206,6 +206,22 @@ def run_claude_postprocess(data_dir: Path, day: str) -> dict[str, object]:
 
 SMART_TEMPLATE_NAME = "smart_postprocess_zh.md"
 ILLEGAL_FILENAME_CHARS = re.compile(r'[/\\:*?"<>|\n\r\t]')
+H1_LINE_RE = re.compile(r"^#\s+\S")
+
+
+def _strip_preamble(content: str) -> str:
+    """Drop any commentary the claude CLI prints before the first '# ' heading.
+
+    Despite being told to output only the Markdown body, `claude -p` sometimes
+    prefixes its response with a sentence or two of meta-commentary (e.g. "This
+    appears to be a template..."). Without stripping that, both the saved file
+    and the title derived from its first line get corrupted.
+    """
+    lines = content.splitlines()
+    for index, line in enumerate(lines):
+        if H1_LINE_RE.match(line):
+            return "\n".join(lines[index:])
+    return content
 
 
 def _title_from_report(content: str) -> str:
@@ -237,7 +253,7 @@ def _build_smart_report(transcript_text: str, day: str, claude_bin: str) -> str:
     )
     if result.returncode != 0:
         raise RuntimeError(f"claude CLI failed (smart postprocess): {result.stderr[:500]}")
-    return result.stdout.strip()
+    return _strip_preamble(result.stdout.strip())
 
 
 def _unique_report_path(data_dir: Path, day: str, title: str, tiebreak: str = "") -> Path:
