@@ -44,7 +44,7 @@ def test_run_day_syncs_and_generates_mock_artifacts(tmp_path, capsys) -> None:
     payload = json.loads(capsys.readouterr().out)
     assert payload["command"] == "run-day"
     day_dir = data / "20260512"
-    assert (day_dir / "20260512_0930_watch.m4a").exists()
+    assert (day_dir / "20260512_093000_watch.m4a").exists()
     assert (day_dir / "transcript_20260512.csv").exists()
     assert (day_dir / "daily_20260512.md").exists()
     assert not (data / "20260513").exists()

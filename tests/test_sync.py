@@ -42,6 +42,35 @@ def test_sync_is_idempotent_when_destination_exists(tmp_path) -> None:
     assert sync.build_sync_plan(source, data)[0].action == "skip"
 
 
+def test_sync_uses_filename_date_not_mtime(tmp_path) -> None:
+    # Real Voice Memos files: "YYYYMMDD HHMMSS-<HEXID>.m4a" names the actual
+    # recording time. mtime instead reflects when iCloud last synced/copied
+    # the file to this Mac, which can be months later. The bucketed day and
+    # destination filename must follow the filename, not mtime.
+    source = tmp_path / "source"
+    data = tmp_path / "data"
+    source.mkdir()
+    recording = source / "20180107 141317-45921CE4.m4a"
+    write_recording(recording, datetime(2026, 5, 12, 9, 30))
+
+    summary = sync.sync_voice_memos(source, data, dry_run=True)
+
+    destination = data / "20180107" / "20180107_141317_watch.m4a"
+    assert summary["items"][0]["destination"] == str(destination)
+
+
+def test_sync_falls_back_to_mtime_for_non_standard_filenames(tmp_path) -> None:
+    source = tmp_path / "source"
+    data = tmp_path / "data"
+    source.mkdir()
+    write_recording(source / "custom-name.m4a", datetime(2026, 5, 12, 9, 30, 0))
+
+    summary = sync.sync_voice_memos(source, data, dry_run=True)
+
+    destination = data / "20260512" / "20260512_093000_watch.m4a"
+    assert summary["items"][0]["destination"] == str(destination)
+
+
 def test_sync_date_filter_limits_plan_to_one_day(tmp_path) -> None:
     source = tmp_path / "source"
     data = tmp_path / "data"

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from dataclasses import asdict, dataclass
@@ -9,6 +10,13 @@ from pathlib import Path
 
 
 SUPPORTED_EXTENSIONS = {".m4a", ".qta"}
+
+# Apple Voice Memos names synced files "YYYYMMDD HHMMSS-<HEXID>.m4a". That
+# filename encodes the actual recording time. File mtime does not: iCloud
+# sync, copies, and re-syncs all touch mtime independently of when the
+# recording was made, so relying on mtime silently buckets recordings into
+# the wrong day.
+FILENAME_TIMESTAMP_RE = re.compile(r"^(\d{8})[ _](\d{6})")
 
 
 @dataclass(frozen=True)
@@ -20,6 +28,12 @@ class SyncItem:
 
 
 def recording_timestamp(path: Path) -> datetime:
+    match = FILENAME_TIMESTAMP_RE.match(path.stem)
+    if match:
+        try:
+            return datetime.strptime(match.group(1) + match.group(2), "%Y%m%d%H%M%S")
+        except ValueError:
+            pass
     return datetime.fromtimestamp(path.stat().st_mtime)
 
 
@@ -38,7 +52,7 @@ def discover_voice_memos(source_dir: Path) -> list[Path]:
     if not source_dir.exists():
         return []
     files = [path for path in source_dir.rglob("*") if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS]
-    return sorted(files, key=lambda item: (item.stat().st_mtime, str(item)))
+    return sorted(files, key=lambda item: (recording_timestamp(item), str(item)))
 
 
 def build_sync_plan(source_dir: Path, data_dir: Path, day: str | None = None) -> list[SyncItem]:
