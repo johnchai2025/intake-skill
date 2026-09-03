@@ -43,6 +43,16 @@ python -m intake_skill --help
 
 If `uv` is missing, install `uv` first by the user's normal package manager or mark setup blocked with the exact reason. Do not switch to a global `pip install` unless the user explicitly requests it.
 
+## One Operational Clone Per Project — Watch for Silent Divergence
+
+The project-local `skills/intake-skill` install is what `run-day` / cron actually execute. If this skill's own bundled repo (wherever it lives as a Claude Code skill, e.g. under a global skills directory) is a *separate* git clone used for developing fixes, a fix committed there does nothing until it is deployed into the project's `skills/intake-skill`. This exact failure mode has happened before: real bugs (mtime-based date bucketing, a fully-built `smart` engine) sat fixed and tested on an unmerged branch in one clone while the operational clone kept running the old, broken code — with no error, just quietly wrong output.
+
+Before trusting or reporting a fix as done:
+
+1. Identify which clone is operational for the current project (`skills/intake-skill` under the project root) versus which clone you edited.
+2. If they differ, deploy the fix into the operational clone — e.g. `git remote add localdev <dev-clone-path>`, `git fetch localdev <branch>`, `git cherry-pick <hash>` — don't assume a commit in one clone is live everywhere.
+3. Re-run the operational clone's test suite and, for anything touching the `smart`/ASR/sync pipeline, redo the Sample Audio End-to-End Validation against the operational clone before declaring the bug fixed.
+
 ## First-Run Setup Gate
 
 Run `doctor` and inspect the JSON before touching private audio:
@@ -219,6 +229,8 @@ Check `crontab -l` for the `# intake_skill nightly run` marker. Inspect `logs/in
 | 7 | Replace the user's existing `crontab` | Append only. Reinstall via `install-cron --dry-run` + marker comparison, never by rewriting the whole schedule. |
 | 8 | Treat legacy day-level output (`daily_*.md`, `meetings/`) as the real result | Only `smart` produces the per-recording Chinese reports. English/day-level output means an old engine ran — rerun with `--postprocess-engine smart`. |
 | 9 | Run real private audio before synthetic-sample validation passes | Honor the CHECKPOINT in "Real Voice Memos Operation". |
+| 10 | Assume a fix committed in a dev clone is live for the project | Deploy it into the project's operational `skills/intake-skill` clone and re-validate there. See "One Operational Clone Per Project". |
+| 11 | Trust `smart`/`claude` output without checking it starts with `# `-heading | `claude -p` can prepend meta-commentary before the report. `_strip_preamble` handles this — if you see corrupted titles/filenames, confirm this fix is present and deployed. |
 
 ## Command Reference
 
