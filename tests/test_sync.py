@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import json
 import os
 from datetime import datetime
 from pathlib import Path
@@ -40,6 +41,36 @@ def test_sync_is_idempotent_when_destination_exists(tmp_path) -> None:
     assert first["counts"]["copy"] == 1
     assert second["counts"]["skip"] == 1
     assert sync.build_sync_plan(source, data)[0].action == "skip"
+
+
+def test_sync_skips_audio_removed_after_completed_report(tmp_path) -> None:
+    source = tmp_path / "source"
+    data = tmp_path / "data"
+    source.mkdir()
+    recording = source / "20260929 101112-ABC.m4a"
+    recording.write_bytes(b"audio")
+    destination = sync.destination_for(recording, data)
+    record = destination.parent / "records" / ("a" * 64)
+    record.mkdir(parents=True)
+    (record / "transcript.md").write_text("# 完整转录\n内容", encoding="utf-8")
+    (record / "report.md").write_text("# 分析稿\n内容", encoding="utf-8")
+    (record / "source.json").write_text(
+        json.dumps(
+            {
+                "audio_name": destination.name,
+                "processing_status": "complete",
+                "audio_copy_status": "deleted_after_report",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    plan = sync.build_sync_plan(source, data)
+
+    assert len(plan) == 1
+    assert plan[0].action == "skip"
+    assert plan[0].reason == "completed transcript and report already archived"
+    assert not destination.exists()
 
 
 def test_sync_uses_filename_date_not_mtime(tmp_path) -> None:

@@ -48,6 +48,27 @@ def destination_for(source: Path, data_dir: Path) -> Path:
     return data_dir / day / name
 
 
+def completed_archive_exists(destination: Path) -> bool:
+    """Return whether this intake filename already has a completed durable record."""
+    records = destination.parent / "records"
+    if not records.is_dir():
+        return False
+    for metadata in records.glob("*/source.json"):
+        try:
+            info = json.loads(metadata.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            continue
+        if (
+            info.get("audio_name") == destination.name
+            and info.get("processing_status") == "complete"
+            and info.get("audio_copy_status") == "deleted_after_report"
+            and (metadata.parent / "transcript.md").is_file()
+            and (metadata.parent / "report.md").is_file()
+        ):
+            return True
+    return False
+
+
 def discover_voice_memos(source_dir: Path) -> list[Path]:
     if not source_dir.exists():
         return []
@@ -64,6 +85,9 @@ def build_sync_plan(source_dir: Path, data_dir: Path, day: str | None = None) ->
         if destination.exists():
             action = "skip"
             reason = "destination exists"
+        elif completed_archive_exists(destination):
+            action = "skip"
+            reason = "completed transcript and report already archived"
         elif source.suffix.lower() == ".qta":
             action = "convert"
             reason = "qta source requires m4a conversion"
