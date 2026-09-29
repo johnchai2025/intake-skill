@@ -280,29 +280,24 @@ def run_smart_per_file(data_dir: Path, day: str, asr_engine: str = "mlx", mock_t
     if not claude_bin:
         raise RuntimeError("claude CLI not found in PATH; install Claude Code or check PATH")
 
-    directory = data_dir / day
-    outputs: list[str] = []
+    from .retention import archive_recording
+    outputs = []
+    transcripts = []
     for audio in audio_files_for_day(data_dir, day):
-        rows = transcribe_one(audio, engine=asr_engine, mock_text=mock_text)
-        transcript_text = "\n".join(r["content"] for r in rows if r["content"].strip())
-        content = _build_smart_report(transcript_text, day, claude_bin)
-        title = _title_from_report(content)
-        # source name is YYYYMMDD_HHMMSS_watch.m4a — use HHMMSS as a collision tiebreaker
-        parts = audio.stem.split("_")
-        tiebreak = parts[1] if len(parts) > 1 else ""
-        out_path = _unique_report_path(data_dir, day, title, tiebreak)
-        out_path.write_text(content, encoding="utf-8")
-        outputs.append(str(out_path))
-
-    # only the Markdown reports survive — remove synced audio + any intermediates
-    shutil.rmtree(directory, ignore_errors=True)
-    return {
-        "command": "postprocess",
-        "engine": "smart",
-        "day": day,
-        "mode": "per-file",
-        "outputs": outputs,
-    }
+        item = archive_recording(audio, lambda: transcribe_one(audio, engine=asr_engine, mock_text=mock_text))
+        transcripts.append(str(item / "transcript.md"))
+        report = item / "report.md"
+        if not report.exists():
+            text = (item / "transcript.md").read_text(encoding="utf-8")
+            content = _build_smart_report(text, day, claude_bin)
+            if not content.startswith("# "):
+                raise ValueError("Report is missing a title; audio retained")
+            from .retention import atomic_write
+            atomic_write(report, content)
+        outputs.append(str(report))
+    return {"command": "postprocess", "engine": "smart", "day": day,
+            "mode": "per-file", "outputs": outputs, "transcripts": transcripts,
+            "audio_cleanup": "pending explicit transcript acceptance"}
 
 
 def run_smart_postprocess(data_dir: Path, day: str) -> dict[str, object]:
@@ -322,7 +317,7 @@ def run_smart_postprocess(data_dir: Path, day: str) -> dict[str, object]:
     title = _title_from_report(content)
     out_path = _unique_report_path(data_dir, day, title)
     out_path.write_text(content, encoding="utf-8")
-    shutil.rmtree(directory, ignore_errors=True)
+    # Legacy combined CSV has no reliable per-audio provenance: retain it and audio.
     return {
         "command": "postprocess",
         "engine": "smart",

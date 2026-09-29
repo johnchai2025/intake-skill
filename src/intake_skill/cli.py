@@ -36,6 +36,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"intake-skill {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
+    accept = subparsers.add_parser("accept-transcript", help="Record review and delete only the corresponding intake audio copy")
+    add_common_paths(accept)
+    accept.add_argument("--date", required=True)
+    accept.add_argument("--record", required=True, help="Full SHA256 recording directory name")
+    accept.add_argument("--reviewer", choices=["user", "agent"], required=True)
+    accept.add_argument("--note", required=True, help="Actual checks and remaining limitations")
+    group = subparsers.add_parser("group-recordings", help="Associate explicitly ordered recordings as one event")
+    add_common_paths(group)
+    group.add_argument("--date", required=True)
+    group.add_argument("--name", required=True)
+    group.add_argument("--records", nargs="+", required=True)
+
     doctor = subparsers.add_parser("doctor", help="Check local environment and paths")
     add_common_paths(doctor)
 
@@ -103,6 +115,12 @@ def doctor_payload(source: str | None = None, data_dir: str | None = None, repo_
 
 def run(args: argparse.Namespace) -> dict[str, object]:
     config = load_config(args.source, args.data_dir, args.repo_root)
+    if args.command == "accept-transcript":
+        from .retention import accept_transcript
+        return accept_transcript(config.data_dir, args.date, args.record, args.reviewer, args.note)
+    if args.command == "group-recordings":
+        from .retention import group_recordings
+        return group_recordings(config.data_dir, args.date, args.name, args.records)
     if args.command == "doctor":
         return doctor_payload(args.source, args.data_dir, args.repo_root)
     if args.command == "sync":

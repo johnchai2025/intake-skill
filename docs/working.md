@@ -2,6 +2,15 @@
 
 ## Changelog
 
+### Local transcript retention revision
+
+- Persist full JSON/Markdown transcripts and source fingerprints before report generation.
+- Replace recursive smart cleanup with explicit reviewed-transcript acceptance and one-file deletion.
+- Add explicitly ordered event grouping, preserving recording boundaries.
+- Keep Chinese reporting and distinguish source retention from readable de-duplication.
+- Lesson: nonempty ASR output is a structural check, not a semantic quality guarantee. Archive sources before generating derivatives; never delete unrelated day files.
+
+
 ### 2026-05-13
 
 - Replaced the live `mlx` ASR backend from `mlx-whisper` to `mlx-qwen3-asr`, matching the local life_record pipeline and explicitly using `Qwen/Qwen3-ASR-1.7B`.

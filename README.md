@@ -1,5 +1,7 @@
 # Intake Skill
 
+Local customization: durable full transcripts and Chinese reports live in `data/YYYYMMDD/records/<sha256>/`. Audio copies remain until `accept-transcript` records a real review, then only that copy is deleted. The upstream daily-artifact description below applies to legacy engines. See `skills/skill_intake.md` for current smart behavior.
+
 Intake Skill turns Apple Voice Memos that have already synced to a Mac into dated local intake artifacts: normalized audio files, transcript CSVs, daily Markdown and HTML reports, and meeting-note Markdown files.
 
 This repo is meant to be installed by an AI agent as a project-local skill, not as a standard global Codex skill. Give the agent this URL from the workspace where you want the skill to live:
