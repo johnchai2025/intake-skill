@@ -1,6 +1,6 @@
 import json
 import pytest
-from intake_skill.retention import archive_recording, accept_transcript, group_recordings
+from intake_skill.retention import archive_recording, accept_transcript, finalize_after_report, group_recordings
 from intake_skill import postprocess
 
 
@@ -35,7 +35,7 @@ def test_empty_and_asr_failure_preserve_audio(tmp_path):
 
 def test_report_failure_retains_transcript_and_reuses_it(tmp_path,monkeypatch):
     audio=sample(tmp_path)
-    monkeypatch.setattr(postprocess.shutil,'which',lambda _: '/mock/claude')
+    monkeypatch.setattr(postprocess.shutil,'which',lambda _: '/mock/codex')
     def fail(*args):raise RuntimeError('report failed')
     monkeypatch.setattr(postprocess,'_build_smart_report',fail)
     with pytest.raises(RuntimeError):postprocess.run_smart_per_file(tmp_path,'20260912','mock','Keep this')
@@ -44,8 +44,28 @@ def test_report_failure_retains_transcript_and_reuses_it(tmp_path,monkeypatch):
     monkeypatch.setattr(postprocess,'_build_smart_report',lambda *args:'# 报告\n内容')
     result=postprocess.run_smart_per_file(tmp_path,'20260912','mock','should not replace')
     assert 'Keep this' in open(result['transcripts'][0]).read()
-    again=postprocess.run_smart_per_file(tmp_path,'20260912','mock','different')
-    assert result['outputs']==again['outputs']
+    assert not audio.exists()
+
+
+def test_finalize_requires_report_and_deletes_only_matching_copy(tmp_path):
+    audio=sample(tmp_path); other=audio.parent/'notes.txt'; other.write_text('keep')
+    record=archive_recording(audio,lambda:[{'content':'source'}])
+    with pytest.raises(ValueError): finalize_after_report(audio,record)
+    assert audio.exists()
+    (record/'report.md').write_text('# 分析稿\n内容')
+    result=finalize_after_report(audio,record)
+    assert result['status']=='complete' and not audio.exists() and other.exists()
+    assert (record/'transcript.md').exists()
+
+
+def test_smart_success_deletes_copy_and_keeps_transcript(tmp_path,monkeypatch):
+    audio=sample(tmp_path)
+    monkeypatch.setattr(postprocess.shutil,'which',lambda _: '/mock/codex')
+    monkeypatch.setattr(postprocess,'_build_smart_report',lambda *args:'# 报告\n内容')
+    result=postprocess.run_smart_per_file(tmp_path,'20260912','mock','full source')
+    assert not audio.exists()
+    assert 'full source' in open(result['transcripts'][0]).read()
+    assert result['audio_cleanup']=='deleted after transcript and report validation'
 
 
 def test_group_preserves_order_and_requires_explicit_records(tmp_path):

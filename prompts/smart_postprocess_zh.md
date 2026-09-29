@@ -1,4 +1,4 @@
-# 中文录音分析模板（smart engine）
+# 中文录音分析模板（Codex-backed smart engine）
 
 你正在把一天的 Apple Voice Memos 语音转录整理成本地文件，服务于一个 AI 辅助的个人信息采集流程。输入是一个 CSV 转录，列固定为 `speaker,content`。`speaker` 列有意留空或为通用值，所有有效信息都来自 `content` 列。
 

@@ -173,6 +173,26 @@ def test_strip_preamble_is_noop_when_report_already_starts_clean() -> None:
     assert postprocess._strip_preamble(raw) == raw  # type: ignore[attr-defined]
 
 
+def test_smart_report_uses_codex_ephemeral_read_only(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    captured: dict[str, object] = {}
+
+    def fake_run(command, **kwargs):
+        captured["command"] = command
+        captured["input"] = kwargs["input"]
+        output = Path(command[command.index("--output-last-message") + 1])
+        output.write_text("# Codex 分析稿\n内容", encoding="utf-8")
+        return type("Result", (), {"returncode": 0, "stderr": ""})()
+
+    monkeypatch.setattr(postprocess.subprocess, "run", fake_run)
+    content = postprocess._build_smart_report("完整转录", "20260929", "/usr/bin/codex")
+
+    command = captured["command"]
+    assert command[:2] == ["/usr/bin/codex", "exec"]
+    assert "--ephemeral" in command and command[command.index("--sandbox") + 1] == "read-only"
+    assert command[-1] == "-" and "完整转录" in captured["input"]
+    assert content == "# Codex 分析稿\n内容"
+
+
 def test_title_from_report_ignores_preamble_via_strip_preamble() -> None:
     title = "真实标题"
     raw = f"闲聊几句后再开始。\n\n# {title}\n正文\n"

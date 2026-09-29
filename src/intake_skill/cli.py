@@ -36,7 +36,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="version", version=f"intake-skill {__version__}")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    accept = subparsers.add_parser("accept-transcript", help="Record review and delete only the corresponding intake audio copy")
+    accept = subparsers.add_parser("accept-transcript", help="Record an optional transcript quality review")
     add_common_paths(accept)
     accept.add_argument("--date", required=True)
     accept.add_argument("--record", required=True, help="Full SHA256 recording directory name")

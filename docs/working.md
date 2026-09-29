@@ -5,10 +5,11 @@
 ### Local transcript retention revision
 
 - Persist full JSON/Markdown transcripts and source fingerprints before report generation.
-- Replace recursive smart cleanup with explicit reviewed-transcript acceptance and one-file deletion.
+- Replace recursive smart cleanup with verified one-file deletion after `transcript.md` and `report.md` are durable.
 - Add explicitly ordered event grouping, preserving recording boundaries.
 - Keep Chinese reporting and distinguish source retention from readable de-duplication.
-- Lesson: nonempty ASR output is a structural check, not a semantic quality guarantee. Archive sources before generating derivatives; never delete unrelated day files.
+- Move smart report generation from Claude CLI to Codex CLI while retaining the per-recording Chinese report contract.
+- Lesson: nonempty ASR output is a structural check, not a semantic quality guarantee. Persist the readable transcript before generating derivatives; never delete unrelated day files.
 
 
 ### 2026-05-13

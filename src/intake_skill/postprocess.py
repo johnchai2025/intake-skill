@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 
@@ -210,7 +211,7 @@ H1_LINE_RE = re.compile(r"^#\s+\S")
 
 
 def _strip_preamble(content: str) -> str:
-    """Drop any commentary the claude CLI prints before the first '# ' heading.
+    """Drop any model commentary before the first '# ' heading.
 
     Despite being told to output only the Markdown body, `claude -p` sometimes
     prefixes its response with a sentence or two of meta-commentary (e.g. "This
@@ -233,8 +234,8 @@ def _title_from_report(content: str) -> str:
     return (title[:30] or "录音").strip()
 
 
-def _build_smart_report(transcript_text: str, day: str, claude_bin: str) -> str:
-    """Run the Chinese analytical prompt over transcript text, return the Markdown report."""
+def _build_smart_report(transcript_text: str, day: str, codex_bin: str) -> str:
+    """Run the Chinese analytical prompt through Codex and return Markdown."""
     template = (repo_root() / "prompts" / SMART_TEMPLATE_NAME).read_text(encoding="utf-8")
     prompt = "\n".join([
         template.strip(),
@@ -246,14 +247,36 @@ def _build_smart_report(transcript_text: str, day: str, claude_bin: str) -> str:
         "## 转录文本（每行一个片段，仅 content 列）",
         transcript_text or "(空转录)",
     ])
-    result = subprocess.run(
-        [claude_bin, "-p", prompt],
-        capture_output=True, text=True, timeout=300,
-        env={**os.environ},
-    )
-    if result.returncode != 0:
-        raise RuntimeError(f"claude CLI failed (smart postprocess): {result.stderr[:500]}")
-    return _strip_preamble(result.stdout.strip())
+    output_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(prefix="intake-codex-", suffix=".md", delete=False) as handle:
+            output_path = Path(handle.name)
+        result = subprocess.run(
+            [
+                codex_bin,
+                "exec",
+                "--ephemeral",
+                "--sandbox",
+                "read-only",
+                "--skip-git-repo-check",
+                "-c",
+                "model_reasoning_effort=low",
+                "--output-last-message",
+                str(output_path),
+                "-",
+            ],
+            input=prompt,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            env={**os.environ},
+        )
+        if result.returncode != 0:
+            raise RuntimeError(f"codex CLI failed (smart postprocess): {result.stderr[:500]}")
+        return _strip_preamble(output_path.read_text(encoding="utf-8").strip())
+    finally:
+        if output_path is not None:
+            output_path.unlink(missing_ok=True)
 
 
 def _unique_report_path(data_dir: Path, day: str, title: str, tiebreak: str = "") -> Path:
@@ -273,14 +296,14 @@ def _unique_report_path(data_dir: Path, day: str, title: str, tiebreak: str = ""
 
 
 def run_smart_per_file(data_dir: Path, day: str, asr_engine: str = "mlx", mock_text: str | None = None) -> dict[str, object]:
-    """Per-recording pipeline: transcribe each audio file, write one titled Chinese report each, drop intermediates."""
+    """Archive a transcript, generate its report with Codex, then delete its intake audio copy."""
     from .asr import audio_files_for_day, transcribe_one
 
-    claude_bin = shutil.which("claude")
-    if not claude_bin:
-        raise RuntimeError("claude CLI not found in PATH; install Claude Code or check PATH")
+    codex_bin = shutil.which("codex")
+    if not codex_bin:
+        raise RuntimeError("codex CLI not found in PATH; install Codex CLI or check PATH")
 
-    from .retention import archive_recording
+    from .retention import archive_recording, finalize_after_report
     outputs = []
     transcripts = []
     for audio in audio_files_for_day(data_dir, day):
@@ -289,15 +312,16 @@ def run_smart_per_file(data_dir: Path, day: str, asr_engine: str = "mlx", mock_t
         report = item / "report.md"
         if not report.exists():
             text = (item / "transcript.md").read_text(encoding="utf-8")
-            content = _build_smart_report(text, day, claude_bin)
+            content = _build_smart_report(text, day, codex_bin)
             if not content.startswith("# "):
                 raise ValueError("Report is missing a title; audio retained")
             from .retention import atomic_write
             atomic_write(report, content)
+        finalize_after_report(audio, item)
         outputs.append(str(report))
     return {"command": "postprocess", "engine": "smart", "day": day,
             "mode": "per-file", "outputs": outputs, "transcripts": transcripts,
-            "audio_cleanup": "pending explicit transcript acceptance"}
+            "audio_cleanup": "deleted after transcript and report validation"}
 
 
 def run_smart_postprocess(data_dir: Path, day: str) -> dict[str, object]:

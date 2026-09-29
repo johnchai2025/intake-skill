@@ -1,4 +1,4 @@
-"""Durable transcripts and explicitly accepted, narrowly scoped audio cleanup."""
+"""Durable transcripts and narrowly scoped cleanup of processed intake audio copies."""
 from __future__ import annotations
 import hashlib
 import json
@@ -61,6 +61,22 @@ def validate(folder: Path) -> dict:
         if digest(folder / filename) != info[key]:
             raise ValueError("Transcript changed: review before cleanup")
     return info
+
+
+def finalize_after_report(audio: Path, folder: Path) -> dict:
+    """Delete one verified intake copy only after its durable report exists."""
+    info = validate(folder)
+    report = folder / "report.md"
+    if not report.exists() or not report.read_text(encoding="utf-8").lstrip().startswith("# "):
+        raise ValueError("Valid report missing; audio retained")
+    if audio.parent != folder.parent.parent or audio.name != info["audio_name"]:
+        raise ValueError("Audio path does not match archived source; retained")
+    if audio.is_symlink() or not audio.exists() or digest(audio) != info["audio_sha256"]:
+        raise ValueError("Audio changed, missing, or is a symlink; retained")
+    audio.unlink()
+    info.update(processing_status="complete", audio_copy_status="deleted_after_report")
+    atomic_write(folder / "source.json", json.dumps(info, ensure_ascii=False, indent=2))
+    return {"status": "complete", "deleted_copy": str(audio), "transcript": str(folder / "transcript.md")}
 
 
 def accept_transcript(data_dir: Path, day: str, record: str, reviewer: str, note: str) -> dict:
