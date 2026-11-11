@@ -52,3 +52,12 @@
 ## 2026-10-28 compatibility reconciliation
 
 User selected explicit transcript acceptance before intake-copy cleanup. Smart report generation retains the audio copy; accept-transcript remains the cleanup entry. Codex smart backend retained; combined CSV path corrected to resolve Codex. Full source transcripts and provenance survive acceptance.
+
+### 2026-11-11
+
+- Added cloud-first / active-model execution fork (`src/intake_skill/cloud.py`), flipping default ASR from local `mlx` to `cloud` (`gemini` default via `google-genai`, plus `openai`-compatible support) while keeping local `mlx` strictly explicit via `--local`, `--asr-engine mlx`, or `INTAKE_RUNTIME_MODE=local`.
+- Added automatic `ffmpeg`/`ffprobe` duration probing and bounded audio chunking (`split-audio`, default 1200s for cloud API / 900s for host-native reading) so multi-hour recordings safely clear 1-hour / 25 MiB API limits, with immediate `client.files.delete()` cleanup in `finally`.
+- Added host-agent atomic primitives (`split-audio`, `save-transcript`, `save-report`) and `run-day --asr-only` so any caller (AntiGravity/Gemini, Codex/Sol, Claude Code) can use its active selected model for Stage 2 (and audio-capable Stage 1) while preserving `records/<sha256>/` hashes, blank speakers, and `accept-transcript` cleanup gates.
+- Enforced zero silent cross-boundary fallback between cloud and local modes; added explicit privacy/offline routing (`本地/离线/隐私/不上传`) and AC-power warning rules to `skills/skill_intake.md`.
+- Aligned `cron.py` and `dashboard.py` defaults to `--asr-engine cloud --postprocess-engine smart` and updated `doctor` diagnostics with cloud SDK/key/ffprobe checks.
+

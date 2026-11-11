@@ -20,8 +20,12 @@ MLX Qwen3 ASR and Codex postprocessing are runtime integrations. They are loaded
 
 ## Decision 5: Cron Appends, Never Replaces
 
-`install-cron` reads the current crontab, writes a timestamped backup under `logs/`, and appends one marked midnight line if absent. The cron line runs `run-day --asr-engine mlx --postprocess-engine codex`. It does not rewrite unrelated user cron entries except through the normal append operation.
+`install-cron` reads the current crontab, writes a timestamped backup under `logs/`, and appends one marked midnight line if absent. The cron line runs `run-day --asr-engine cloud --postprocess-engine smart`. It does not rewrite unrelated user cron entries except through the normal append operation.
+
+## Decision 6: Cloud / Active-Model Default with Explicit Local Fork
+
+To protect laptop battery life and support multi-agent execution (AntiGravity, Codex, Claude Code), the default execution fork routes ASR to configured cloud providers (`cloud` engine, auto-chunking long audio via `ffmpeg` and cleaning uploaded cloud files immediately) or host-native primitives (`split-audio`, `save-transcript`, `save-report`), and routes Stage 2 report generation to the active host model by default. Local MLX Qwen3 ASR (`--local` / `--asr-engine mlx`) is only invoked on explicit request (e.g., offline or privacy-local requirements), with strict isolation and no silent cross-boundary fallback.
 
 ## Runtime Defaults
 
-Mock mode is retained for tests and explicit debugging. MLX mode stays local if the installed ASR library does. Codex mode uses the operator's configured Codex CLI and is the default postprocessing path for this workflow.
+Mock mode is retained for tests and explicit debugging. Cloud mode (`cloud`) is the default ASR path; host-agent `save-report` is the interactive Stage 2 default while `smart` (Codex CLI) and `cloud` remain available for headless runs. MLX mode stays strictly local and opt-in (`--local` or `INTAKE_RUNTIME_MODE=local`).

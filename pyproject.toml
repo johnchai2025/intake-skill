@@ -11,6 +11,10 @@ dependencies = []
 dev = [
     "pytest>=8.0,<9",
 ]
+cloud = [
+    "google-genai>=2.30.1",
+    "openai>=1.60.0",
+]
 qwen-asr = [
     "mlx-qwen3-asr>=0.3.2",
 ]

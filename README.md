@@ -1,6 +1,6 @@
 # Intake Skill
 
-Local customization: durable full transcripts and Chinese reports live in `data/YYYYMMDD/records/<sha256>/`. After actual transcript acceptance, the corresponding verified intake audio copy is deleted; the Voice Memos original is never targeted. The upstream daily-artifact description below applies to legacy engines. See `skills/skill_intake.md` for current smart behavior.
+Local customization: default execution uses the active host/cloud model (`--asr-engine cloud`, multi-provider Gemini or OpenAI-compatible) for low battery drain, while explicit `--local` (`--asr-engine mlx`) runs local MLX Qwen3 ASR (`Qwen/Qwen3-ASR-1.7B`) when offline/privacy-local processing is requested. Durable full transcripts and Chinese reports live in `data/YYYYMMDD/records/<sha256>/`. After actual transcript acceptance, the corresponding verified intake audio copy is deleted; the Voice Memos original is never targeted. See `skills/skill_intake.md` for current branching and smart behavior.
 
 Intake Skill turns Apple Voice Memos that have already synced to a Mac into dated local intake artifacts: normalized audio files, transcript CSVs, daily Markdown and HTML reports, and meeting-note Markdown files.
 
@@ -25,8 +25,8 @@ The runtime pipeline is:
 ```text
 Apple Voice Memos synced to this Mac
   -> sync local audio into data/YYYYMMDD/
-  -> transcribe with MLX Qwen3 ASR
-  -> generate daily Markdown, HTML, and meeting notes with Codex
+  -> transcribe via cloud/active-host model (default) or explicit local MLX (--local)
+  -> generate Chinese analytical report via active host model (save-report) or headless cloud/Codex
 ```
 
 The main commands are:
@@ -34,7 +34,9 @@ The main commands are:
 ```bash
 python -m intake_skill doctor
 python -m intake_skill sync --date YYYYMMDD --dry-run
-python -m intake_skill run-day --date YYYYMMDD --asr-engine mlx --postprocess-engine codex
+python -m intake_skill run-day --date YYYYMMDD --asr-only
+python -m intake_skill save-report --date YYYYMMDD --record <sha256> --report-file report.md
+python -m intake_skill run-day --date YYYYMMDD --local   # explicit local MLX (plug in AC power)
 python -m intake_skill dashboard
 ```
 
@@ -56,7 +58,7 @@ data/YYYYMMDD/
 
 ## Runtime Boundary
 
-MLX Qwen3 ASR is intended to run locally after `mlx-qwen3-asr` and the `Qwen/Qwen3-ASR-1.7B` model are installed. Codex postprocessing is the default AI summarization path for this workflow and uses the operator's configured local Codex CLI. Installer agents should validate Codex postprocessing on synthetic sample audio during setup.
+Cloud ASR (`--asr-engine cloud`, supporting Gemini via `google-genai` and OpenAI-compatible APIs) and active host-model synthesis (`split-audio` / `save-transcript` / `save-report`) are the default path to avoid laptop battery drain. Local MLX Qwen3 ASR (`--local` / `--asr-engine mlx`) runs `Qwen/Qwen3-ASR-1.7B` locally only when explicitly requested (e.g. offline or privacy-sensitive recordings; plug in AC power for multi-hour audio). Codex and cloud API postprocessing remain available for headless batch runs.
 
 The nightly automatic run is optional and should be enabled only after the operator confirms it. If enabled, the Mac must stay awake at the scheduled time, remain plugged in or otherwise powered, and Voice Memos must keep syncing often enough for new recordings to appear locally.
 

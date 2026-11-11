@@ -218,7 +218,7 @@ def run_now(config: IntakeConfig) -> dict[str, object]:
     (config.repo_root / "logs").mkdir(parents=True, exist_ok=True)
     log_path = config.repo_root / "logs" / "intake_cron.log"
     python_path = config.repo_root / ".venv" / "bin" / "python"
-    command = [str(python_path), "-m", "intake_skill", "run-day", "--asr-engine", "mlx", "--postprocess-engine", "codex"]
+    command = [str(python_path), "-m", "intake_skill", "run-day", "--asr-engine", "cloud", "--postprocess-engine", "smart"]
     with log_path.open("a", encoding="utf-8") as log:
         log.write(f"\n=== manual run started {datetime.now().isoformat(timespec='seconds')} day=today ===\n")
         process = subprocess.Popen(command, cwd=config.repo_root, stdout=log, stderr=subprocess.STDOUT)

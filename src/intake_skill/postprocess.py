@@ -9,6 +9,9 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
+from typing import Any
+
+from .retention import strip_report_preamble as _strip_preamble
 
 
 def repo_root() -> Path:
@@ -24,6 +27,10 @@ def load_codex_prompt_template(template_path: Path | None = None) -> str:
     if not path.exists():
         raise FileNotFoundError(f"Codex postprocess template not found: {path}")
     return path.read_text(encoding="utf-8")
+
+
+def smart_template_text() -> str:
+    return (repo_root() / "prompts" / SMART_TEMPLATE_NAME).read_text(encoding="utf-8")
 
 
 def read_transcript(transcript: Path) -> list[dict[str, str]]:
@@ -207,22 +214,6 @@ def run_claude_postprocess(data_dir: Path, day: str) -> dict[str, object]:
 
 SMART_TEMPLATE_NAME = "smart_postprocess_zh.md"
 ILLEGAL_FILENAME_CHARS = re.compile(r'[/\\:*?"<>|\n\r\t]')
-H1_LINE_RE = re.compile(r"^#\s+\S")
-
-
-def _strip_preamble(content: str) -> str:
-    """Drop any model commentary before the first '# ' heading.
-
-    Despite being told to output only the Markdown body, `claude -p` sometimes
-    prefixes its response with a sentence or two of meta-commentary (e.g. "This
-    appears to be a template..."). Without stripping that, both the saved file
-    and the title derived from its first line get corrupted.
-    """
-    lines = content.splitlines()
-    for index, line in enumerate(lines):
-        if H1_LINE_RE.match(line):
-            return "\n".join(lines[index:])
-    return content
 
 
 def _title_from_report(content: str) -> str:
@@ -236,7 +227,7 @@ def _title_from_report(content: str) -> str:
 
 def _build_smart_report(transcript_text: str, day: str, codex_bin: str) -> str:
     """Run the Chinese analytical prompt through Codex and return Markdown."""
-    template = (repo_root() / "prompts" / SMART_TEMPLATE_NAME).read_text(encoding="utf-8")
+    template = smart_template_text()
     prompt = "\n".join([
         template.strip(),
         "",
@@ -295,32 +286,113 @@ def _unique_report_path(data_dir: Path, day: str, title: str, tiebreak: str = ""
     return data_dir / f"{base}_{index}.md"
 
 
-def run_smart_per_file(data_dir: Path, day: str, asr_engine: str = "mlx", mock_text: str | None = None) -> dict[str, object]:
-    """Archive a transcript and Codex report; retain the audio copy pending actual transcript acceptance."""
-    from .asr import audio_files_for_day, transcribe_one
+def run_smart_per_file(
+    data_dir: Path,
+    day: str,
+    asr_engine: str = "cloud",
+    mock_text: str | None = None,
+    *,
+    cloud_provider: str = "gemini",
+    cloud_asr_model: str | None = None,
+    cloud_report_model: str | None = None,
+    cloud_base_url: str | None = None,
+    chunk_seconds: int = 1200,
+    language_codes: tuple[str, ...] = (),
+    report_engine: str = "codex",
+    asr_only: bool = False,
+) -> dict[str, object]:
+    """Archive durable transcripts and optionally generate per-file Chinese reports; retain audio until acceptance."""
+    from .asr import audio_files_for_day, transcribe_one_with_metadata
+    from .cloud import build_cloud_smart_report
+    from .retention import archive_recording, atomic_write, save_report
 
-    codex_bin = shutil.which("codex")
-    if not codex_bin:
-        raise RuntimeError("codex CLI not found in PATH; install Codex CLI or check PATH")
+    codex_bin: str | None = None
+    if not asr_only and report_engine == "codex":
+        codex_bin = shutil.which("codex")
+        if not codex_bin:
+            raise RuntimeError(
+                "codex CLI not found in PATH; install Codex CLI, pass --asr-only (for host-agent Stage 2), or pass --postprocess-engine cloud"
+            )
 
-    from .retention import archive_recording
-    outputs = []
-    transcripts = []
+    outputs: list[str] = []
+    transcripts: list[str] = []
+    records: list[dict[str, object]] = []
+
     for audio in audio_files_for_day(data_dir, day):
-        item = archive_recording(audio, lambda: transcribe_one(audio, engine=asr_engine, mock_text=mock_text))
-        transcripts.append(str(item / "transcript.md"))
+        captured_meta: dict[str, Any] = {}
+
+        def _do_transcribe(audio_path: Path = audio, meta_sink: dict[str, Any] = captured_meta) -> list[dict[str, str]]:
+            rows, meta = transcribe_one_with_metadata(
+                audio_path,
+                engine=asr_engine,
+                mock_text=mock_text,
+                cloud_provider=cloud_provider,
+                cloud_model=cloud_asr_model,
+                chunk_seconds=chunk_seconds,
+                language_codes=language_codes,
+                base_url=cloud_base_url,
+            )
+            meta_sink.update(meta)
+            return rows
+
+        item = archive_recording(audio, _do_transcribe, metadata_extra=captured_meta)
+        transcript_file = item / "transcript.md"
+        transcripts.append(str(transcript_file))
         report = item / "report.md"
-        if not report.exists():
-            text = (item / "transcript.md").read_text(encoding="utf-8")
-            content = _build_smart_report(text, day, codex_bin)
-            if not content.startswith("# "):
-                raise ValueError("Report is missing a title; audio retained")
-            from .retention import atomic_write
-            atomic_write(report, content)
-        outputs.append(str(report))
-    return {"command": "postprocess", "engine": "smart", "day": day,
-            "mode": "per-file", "outputs": outputs, "transcripts": transcripts,
-            "audio_cleanup": "pending explicit transcript acceptance"}
+
+        if not asr_only and report_engine != "none":
+            if not report.exists():
+                text = transcript_file.read_text(encoding="utf-8")
+                if report_engine == "codex":
+                    assert codex_bin is not None
+                    content = _build_smart_report(text, day, codex_bin)
+                    if not content.startswith("# "):
+                        raise ValueError("Report is missing a title; audio retained")
+                    atomic_write(report, content)
+                elif report_engine == "cloud":
+                    content = build_cloud_smart_report(
+                        text,
+                        day,
+                        smart_template_text(),
+                        provider=cloud_provider,
+                        model=cloud_report_model,
+                        base_url=cloud_base_url,
+                    )
+                    save_report(
+                        data_dir,
+                        day,
+                        item.name,
+                        content,
+                        report_engine="cloud",
+                        report_model=cloud_report_model,
+                    )
+                else:
+                    raise ValueError(f"unsupported per-file report engine: {report_engine}")
+            outputs.append(str(report))
+
+        records.append({
+            "record": item.name,
+            "audio_name": audio.name,
+            "transcript": str(transcript_file),
+            "report": str(report) if report.exists() else None,
+            "report_pending": not report.exists(),
+        })
+
+    payload: dict[str, object] = {
+        "command": "postprocess",
+        "engine": "asr-only" if asr_only else report_engine,
+        "asr_engine": asr_engine,
+        "day": day,
+        "mode": "per-file",
+        "asr_only": asr_only,
+        "outputs": outputs,
+        "transcripts": transcripts,
+        "records": records,
+        "audio_cleanup": "pending explicit transcript acceptance",
+    }
+    if asr_only:
+        payload["next_step"] = "Generate Chinese analytical reports with the active host model and save via `save-report`."
+    return payload
 
 
 def run_smart_postprocess(data_dir: Path, day: str) -> dict[str, object]:
@@ -340,7 +412,6 @@ def run_smart_postprocess(data_dir: Path, day: str) -> dict[str, object]:
     title = _title_from_report(content)
     out_path = _unique_report_path(data_dir, day, title)
     out_path.write_text(content, encoding="utf-8")
-    # Legacy combined CSV has no reliable per-audio provenance: retain it and audio.
     return {
         "command": "postprocess",
         "engine": "smart",
@@ -350,7 +421,53 @@ def run_smart_postprocess(data_dir: Path, day: str) -> dict[str, object]:
     }
 
 
-def run_postprocess(data_dir: Path, day: str, engine: str = "mock") -> dict[str, object]:
+def run_cloud_postprocess(
+    data_dir: Path,
+    day: str,
+    provider: str = "gemini",
+    model: str | None = None,
+    base_url: str | None = None,
+) -> dict[str, object]:
+    """Standalone cloud postprocess from an existing combined transcript CSV."""
+    from .cloud import build_cloud_smart_report
+
+    directory = data_dir / day
+    transcript = directory / f"transcript_{day}.csv"
+    rows = read_transcript(transcript)
+    transcript_text = "\n".join(
+        row.get("content", "") for row in rows if row.get("content", "").strip()
+    )
+
+    content = build_cloud_smart_report(
+        transcript_text,
+        day,
+        smart_template_text(),
+        provider=provider,
+        model=model,
+        base_url=base_url,
+    )
+    title = _title_from_report(content)
+    out_path = _unique_report_path(data_dir, day, title)
+    out_path.write_text(content, encoding="utf-8")
+    return {
+        "command": "postprocess",
+        "engine": "cloud",
+        "provider": provider,
+        "model": model,
+        "day": day,
+        "mode": "combined",
+        "outputs": [str(out_path)],
+    }
+
+
+def run_postprocess(
+    data_dir: Path,
+    day: str,
+    engine: str = "mock",
+    cloud_provider: str = "gemini",
+    cloud_model: str | None = None,
+    cloud_base_url: str | None = None,
+) -> dict[str, object]:
     if engine == "mock":
         return run_mock_postprocess(data_dir, day)
     if engine == "codex":
@@ -359,6 +476,14 @@ def run_postprocess(data_dir: Path, day: str, engine: str = "mock") -> dict[str,
         return run_claude_postprocess(data_dir, day)
     if engine == "smart":
         return run_smart_postprocess(data_dir, day)
+    if engine == "cloud":
+        return run_cloud_postprocess(
+            data_dir,
+            day,
+            provider=cloud_provider,
+            model=cloud_model,
+            base_url=cloud_base_url,
+        )
     raise ValueError(f"unsupported postprocess engine: {engine}")
 
 

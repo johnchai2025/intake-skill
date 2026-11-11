@@ -115,6 +115,8 @@ def test_run_now_starts_today_pipeline(monkeypatch, tmp_path) -> None:
 
     assert summary["ok"] is True
     assert "--date" not in started["command"]
+    assert "--asr-engine" in started["command"] and "cloud" in started["command"]
+    assert "--postprocess-engine" in started["command"] and "smart" in started["command"]
     assert started["cwd"] == tmp_path
 
 
