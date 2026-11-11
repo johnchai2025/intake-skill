@@ -14,7 +14,7 @@ Use the project-local `skills/intake-skill` runtime. A separate global skill clo
 
 ## Setup and validation
 
-Run `python -m intake_skill doctor` before private audio. Inspect each check: source exists, ffmpeg and Claude CLI available, writable data parent. `status: ok` alone does not prove access. If system protections prevent reading the Voice Memos directory, explain the error and use user-authorized exported files.
+Run `python -m intake_skill doctor` before private audio. Inspect each check: source exists, ffmpeg and Codex CLI available, writable data parent. `status: ok` alone does not prove access. If system protections prevent reading the Voice Memos directory, explain the error and use user-authorized exported files.
 
 Use the repository venv; never install globally. Install `.[dev,qwen-asr]` if necessary, verify `mlx_qwen3_asr` imports. Explain first-run model warm-up/download. Real MLX Qwen3 ASR with `Qwen/Qwen3-ASR-1.7B` plus Codex-backed smart postprocessing must succeed on a synthetic, non-private sample before processing real recordings after installation or pipeline changes. Mock tests alone do not establish live readiness.
 
@@ -34,15 +34,15 @@ Smart processing writes `data/YYYYMMDD/records/<audio-sha256>/`:
 - `transcript.md`: readable full transcript with segment IDs, not fabricated timestamps.
 - `report.md`: Chinese analytical derivative, never a replacement for the source.
 
-The transcript is atomically saved and checked before report generation. Report failure retains the transcript and audio. After a valid `report.md` is durable, delete only that recording's verified intake audio copy immediately; keep `transcript.md`, metadata, and report. Repeated content reuses its transcript/report. Failed/empty or modified transcript blocks cleanup. Do not claim ASR completeness or accuracy merely because a file is nonempty. Record missing audio intervals and unknown words; request retranscription where needed.
+The transcript is atomically saved and checked before report generation. Report failure retains the transcript and audio. After a valid `report.md` is durable, retain the intake audio copy until actual transcript acceptance; keep JSON/Markdown transcripts, metadata, and report. Repeated content reuses its transcript/report. Failed/empty or modified transcript blocks cleanup. Do not claim ASR completeness or accuracy merely because a file is nonempty. Record missing audio intervals and unknown words; request retranscription where needed.
 
-Optional later review may record transcript quality metadata:
+After actual review, record transcript acceptance and clean up the matching intake copy:
 
 ```
 python -m intake_skill accept-transcript --data-dir DATA --date YYYYMMDD --record FULL_AUDIO_SHA256 --reviewer user --note 'Actual acceptance and limitations'
 ```
 
-Use `--reviewer agent` only for a real agent review; state what was checked. Never fabricate user approval. This optional review is not the audio-cleanup gate: successful report generation already removes only the verified `.m4a` intake copy directly inside that day directory. Original Voice Memos/Downloads files are not targeted. No recursive directory deletion. A later resync may recopy the recording; existing transcripts and reports remain reusable and the verified copy is removed again after validation.
+Use `--reviewer agent` only for a real agent review; state what was checked. Never fabricate user approval. Actual transcript acceptance is the cleanup gate; report generation alone never removes the intake copy. Acceptance removes only the verified `.m4a` copy directly inside that day directory. Original Voice Memos/Downloads files are not targeted. No recursive directory deletion. A later resync may recopy the recording; existing transcripts and reports remain reusable; any cleanup still follows an actual acceptance action.
 
 Legacy combined CSV postprocessing retains its CSV and audio because it lacks per-recording provenance. Never delete a whole legacy day directory. Temporary conversions may be removed independently only when known expendable.
 

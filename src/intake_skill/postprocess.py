@@ -296,14 +296,14 @@ def _unique_report_path(data_dir: Path, day: str, title: str, tiebreak: str = ""
 
 
 def run_smart_per_file(data_dir: Path, day: str, asr_engine: str = "mlx", mock_text: str | None = None) -> dict[str, object]:
-    """Archive a transcript, generate its report with Codex, then delete its intake audio copy."""
+    """Archive a transcript and Codex report; retain the audio copy pending actual transcript acceptance."""
     from .asr import audio_files_for_day, transcribe_one
 
     codex_bin = shutil.which("codex")
     if not codex_bin:
         raise RuntimeError("codex CLI not found in PATH; install Codex CLI or check PATH")
 
-    from .retention import archive_recording, finalize_after_report
+    from .retention import archive_recording
     outputs = []
     transcripts = []
     for audio in audio_files_for_day(data_dir, day):
@@ -317,18 +317,17 @@ def run_smart_per_file(data_dir: Path, day: str, asr_engine: str = "mlx", mock_t
                 raise ValueError("Report is missing a title; audio retained")
             from .retention import atomic_write
             atomic_write(report, content)
-        finalize_after_report(audio, item)
         outputs.append(str(report))
     return {"command": "postprocess", "engine": "smart", "day": day,
             "mode": "per-file", "outputs": outputs, "transcripts": transcripts,
-            "audio_cleanup": "deleted after transcript and report validation"}
+            "audio_cleanup": "pending explicit transcript acceptance"}
 
 
 def run_smart_postprocess(data_dir: Path, day: str) -> dict[str, object]:
     """Standalone smart postprocess: one titled Chinese report from an existing combined transcript CSV."""
-    claude_bin = shutil.which("claude")
-    if not claude_bin:
-        raise RuntimeError("claude CLI not found in PATH; install Claude Code or check PATH")
+    codex_bin = shutil.which("codex")
+    if not codex_bin:
+        raise RuntimeError("codex CLI not found in PATH; install Codex CLI or check PATH")
 
     directory = data_dir / day
     transcript = directory / f"transcript_{day}.csv"
@@ -337,7 +336,7 @@ def run_smart_postprocess(data_dir: Path, day: str) -> dict[str, object]:
         row.get("content", "") for row in rows if row.get("content", "").strip()
     )
 
-    content = _build_smart_report(transcript_text, day, claude_bin)
+    content = _build_smart_report(transcript_text, day, codex_bin)
     title = _title_from_report(content)
     out_path = _unique_report_path(data_dir, day, title)
     out_path.write_text(content, encoding="utf-8")

@@ -198,3 +198,20 @@ def test_title_from_report_ignores_preamble_via_strip_preamble() -> None:
     raw = f"闲聊几句后再开始。\n\n# {title}\n正文\n"
     cleaned = postprocess._strip_preamble(raw)  # type: ignore[attr-defined]
     assert postprocess._title_from_report(cleaned) == title  # type: ignore[attr-defined]
+
+
+def test_combined_smart_uses_codex_and_retains_audio(tmp_path, monkeypatch):
+    day = "20261028"
+    directory = tmp_path / day
+    directory.mkdir()
+    audio = directory / "sample.m4a"
+    audio.write_bytes(b"synthetic")
+    (directory / f"transcript_{day}.csv").write_text("speaker,content\n,Local validation.\n")
+    seen = []
+    monkeypatch.setattr(postprocess.shutil, "which", lambda name: seen.append(name) or "/test/codex")
+    monkeypatch.setattr(postprocess, "_build_smart_report", lambda text, date, binary: (
+        "# Local report\n" + text if binary == "/test/codex" else (_ for _ in ()).throw(AssertionError(binary))))
+    result = postprocess.run_smart_postprocess(tmp_path, day)
+    assert seen == ["codex"]
+    assert Path(result["outputs"][0]).read_text().endswith("Local validation.")
+    assert audio.read_bytes() == b"synthetic"

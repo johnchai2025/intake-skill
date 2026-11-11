@@ -1,6 +1,6 @@
 import json
 import pytest
-from intake_skill.retention import archive_recording, accept_transcript, finalize_after_report, group_recordings
+from intake_skill.retention import archive_recording, accept_transcript, group_recordings
 from intake_skill import postprocess
 
 
@@ -44,28 +44,24 @@ def test_report_failure_retains_transcript_and_reuses_it(tmp_path,monkeypatch):
     monkeypatch.setattr(postprocess,'_build_smart_report',lambda *args:'# 报告\n内容')
     result=postprocess.run_smart_per_file(tmp_path,'20260912','mock','should not replace')
     assert 'Keep this' in open(result['transcripts'][0]).read()
-    assert not audio.exists()
-
-
-def test_finalize_requires_report_and_deletes_only_matching_copy(tmp_path):
-    audio=sample(tmp_path); other=audio.parent/'notes.txt'; other.write_text('keep')
-    record=archive_recording(audio,lambda:[{'content':'source'}])
-    with pytest.raises(ValueError): finalize_after_report(audio,record)
     assert audio.exists()
-    (record/'report.md').write_text('# 分析稿\n内容')
-    result=finalize_after_report(audio,record)
-    assert result['status']=='complete' and not audio.exists() and other.exists()
-    assert (record/'transcript.md').exists()
 
 
-def test_smart_success_deletes_copy_and_keeps_transcript(tmp_path,monkeypatch):
-    audio=sample(tmp_path)
+def test_smart_success_retains_copy_until_acceptance(tmp_path,monkeypatch):
+    audio=sample(tmp_path);other=audio.parent/'notes.txt';other.write_text('keep')
     monkeypatch.setattr(postprocess.shutil,'which',lambda _: '/mock/codex')
     monkeypatch.setattr(postprocess,'_build_smart_report',lambda *args:'# 报告\n内容')
     result=postprocess.run_smart_per_file(tmp_path,'20260912','mock','full source')
-    assert not audio.exists()
-    assert 'full source' in open(result['transcripts'][0]).read()
-    assert result['audio_cleanup']=='deleted after transcript and report validation'
+    assert audio.exists()
+    record=next(audio.parent.glob('records/*'))
+    assert (record/'transcript.json').exists() and (record/'report.md').exists()
+    assert result['audio_cleanup']=='pending explicit transcript acceptance'
+    monkeypatch.setattr(postprocess,'_build_smart_report',lambda *args: (_ for _ in ()).throw(AssertionError('must reuse report')))
+    retry=postprocess.run_smart_per_file(tmp_path,'20260912','mock','do not replace')
+    assert 'full source' in open(retry['transcripts'][0]).read()
+    accept_transcript(tmp_path,'20260912',record.name,'user','Actually reviewed synthetic transcript')
+    assert not audio.exists() and other.exists() and (record/'report.md').exists()
+    assert (record/'transcript.md').exists()
 
 
 def test_group_preserves_order_and_requires_explicit_records(tmp_path):

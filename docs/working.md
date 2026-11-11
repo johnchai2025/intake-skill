@@ -48,3 +48,7 @@
 - Monitoring needs a single human-facing surface. Cron, logs, data files, and process state are separate Unix primitives, so a small read-only dashboard reduces operator cognitive load without adding a resident background worker.
 - The `mlx` engine name is a local-backend contract, not a model-family contract. Keep it stable while changing the concrete ASR library underneath.
 - Live ASR validation needs an artifact check, not just a successful process exit. Keep transcript inspection in the same shell as the validation variables, or use the exact `output_path` printed by the ASR JSON.
+
+## 2026-10-28 compatibility reconciliation
+
+User selected explicit transcript acceptance before intake-copy cleanup. Smart report generation retains the audio copy; accept-transcript remains the cleanup entry. Codex smart backend retained; combined CSV path corrected to resolve Codex. Full source transcripts and provenance survive acceptance.
