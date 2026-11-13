@@ -60,7 +60,8 @@ data/YYYYMMDD/
 
 Explicit legacy CSV/day-level engines instead write `transcript_YYYYMMDD.csv`,
 `daily_YYYYMMDD.md`, `daily_YYYYMMDD.html`, and `meetings/*.md` inside the day
-directory. These are not the default per-recording output contract. Analytical reports never trigger audio-copy acceptance.
+directory. These are not the default per-recording output contract. Analytical
+reports and completed course handouts never trigger audio-copy acceptance.
 
 ## Runtime Boundary
 
@@ -123,3 +124,13 @@ The Bailian CLI is not required. Stage 2 reports continue using the active host 
 or an independently configured cloud report provider. Completed input uploads have
 tracked cleanup; interrupted tasks resume from persisted IDs. Full source transcripts
 and raw results survive local intake-copy acceptance.
+
+## Complete training handouts
+
+Ask the agent to turn archived training transcripts into a complete, readable course.
+The opt-in handout mode preserves unique teaching content, separates exercises and
+homework, and produces a course entry plus a segment coverage and verification record.
+It reuses existing transcripts and leaves analytical reports and audio retention intact.
+See [`skills/skill_intake.md`](skills/skill_intake.md) for routing and
+[`prompts/course_handout_zh.md`](prompts/course_handout_zh.md) for the authoring workflow.
+This mode runs through the active host agent; it is not an automatic CLI batch engine.

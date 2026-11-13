@@ -1,6 +1,6 @@
 ---
 name: intake-skill
-description: Process Mac-synced Voice Memos into durable full transcripts and Chinese analytical reports using the active host/cloud model by default and local MLX only when explicitly requested; remove intake audio copies only after explicit transcript review.
+description: Process Mac-synced Voice Memos into durable full transcripts and Chinese analytical reports or complete training handouts using the active host/cloud model by default and local MLX only when explicitly requested; remove intake audio copies only after explicit transcript review.
 disable-model-invocation: true
 ---
 
@@ -11,6 +11,25 @@ disable-model-invocation: true
 Voice Memos only, already synced to Mac or explicitly exported by the user. Never invent alternate private sources, capture microphones, infer speaker identities or add diarization. Preserve explicit user-supplied context separately from transcript facts.
 
 Use the project-local `skills/intake-skill` runtime. A separate global skill clone must be kept consistent when deploying changes. Never replace `.env`, data, logs, local environments or schedules during deployment.
+
+## Select the derivative before processing
+
+Default recording intake produces the existing full transcript and analytical report.
+When the user asks for a complete training handout, readable course, or knowledge-base
+course source (e.g. “完整讲义”, “培训课程整理”, “保留全部教学内容”), read
+[`prompts/course_handout_zh.md`](../prompts/course_handout_zh.md) and use its course mode.
+Reuse existing full transcripts; do not start ASR again just to organize them. Course
+mode is host-agent authoring, not a new CLI engine or scheduled batch default.
+
+Deliver a course entry, continuous handout, separate exercises/homework, and segment
+coverage/verification record in a new user-appropriate directory. Keep every unique
+teaching point, reasoning chain, condition, useful question and correction; merge only
+pure repetition. Read all sources, track every segment, and separately review semantic
+completeness. Keep doubtful classroom claims and external findings distinct; mark
+editorial additions and missing audio/slide verification. Retain all existing sources,
+reports and intake audio copies. A finished handout never implies transcript acceptance
+or cleanup. The default analytical prompt and `save-report` do not generate or archive
+this four-file set; save it directly as a versioned derivative without replacing `report.md`.
 
 ## Execution Branching (Cloud / Active Model Default vs Explicit Local)
 
@@ -43,6 +62,7 @@ When local/offline/private execution is **not** requested, use the cloud-first b
     - Run `python -m intake_skill run-day --date YYYYMMDD --asr-only` (defaults to `--asr-engine cloud`, using configured `INTAKE_CLOUD_PROVIDER` and `INTAKE_CLOUD_ASR_MODEL`).
     - Gemini/OpenAI long audio is split into bounded chunks (`ffmpeg`) and transcribed without diarization. Gemini file deletion is attempted in `finally`; a deletion attempt alone is not proof of removal. Bailian uses the resumable file-transcription path above.
 - **Stage 2 (Durable Transcript → Chinese Analytical Report)**:
+  - These report commands apply to the default analytical mode. For an explicitly requested complete course, follow the course workflow above and preserve the existing report.
   - **Prefer the active host agent's currently selected model**: Read `data/YYYYMMDD/records/<sha256>/transcript.md` and `prompts/smart_postprocess_zh.md`, generate the Chinese analytical Markdown report directly with the current session model (e.g., Gemini 3.8 Flash in AntiGravity, Sol in Codex, Claude in Claude Code), and persist it via:
     `python -m intake_skill save-report --date YYYYMMDD --record <sha256> --report-file <tmp_md> --engine host-agent --model <active_model>`
   - **Headless / non-interactive batch alternative**: Pass `--postprocess-engine cloud` (uses configured cloud report API) or `--postprocess-engine smart` (uses `codex exec`).

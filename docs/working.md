@@ -18,6 +18,37 @@
 - Lesson: executable configuration examples must match the actual dotenv parser;
   preserve validation stages so later evidence does not rewrite earlier limits.
 
+### 2026-11-12 — Complete course handout mode
+
+- Added opt-in host-agent course authoring alongside the existing analytical report.
+  Route to `prompts/course_handout_zh.md` only for complete training/course requests.
+- Require full-source reading, knowledge-unit planning, per-segment dispositions,
+  continuous prose, separate historical homework, and two-way semantic review.
+- Preserve classroom corrections, conditions and objections; separate editorial
+  additions, researched findings and pending claims. Course output is not transcript
+  acceptance and does not clean up audio or replace existing reports.
+- Deliver four versioned derivatives; do not hardcode the Nov 10 insurance chapter
+  structure, segment counts or review claims into other courses.
+- Task owner: Codex, `20261112-intake-course-mode`; claimed scope: this changelog,
+  `skills/skill_intake.md`, `prompts/course_handout_zh.md`, README handout section,
+  and corresponding operational/discovery entries. Existing Bailian edits retained.
+- Validation: an independent agent used only two fictional transcripts (7 segments)
+  to produce all four deliverables in `/private/tmp/intake-course-skill-check/output/`.
+  Inspected all outputs: unique cross-file supplement, classroom correction, unfinished
+  answer, unknown homework date and missing slide stayed explicit; embedded media
+  instructions were excluded, not executed. Source hashes and 31 links/anchors passed.
+- Both installed thin discovery entries pass `quick_validate.py`; relative resource
+  links and `git diff --check` pass. The public entry retains its pre-existing
+  cross-host `disable-model-invocation` field, which the generic Codex validator does
+  not support; no invocation policy was changed to obtain a passing result.
+- Deployed the reviewed entry, prompt and README to the operational runtime; retained
+  unrelated runtime log whitespace. Updated the Knowledge Base authority and generated
+  its compatibility/global thin copies; compared bytes and target resources.
+- Ownership released after local save and verification. No commit, push, schedule,
+  credential, Python implementation, real audio or transcript-acceptance change.
+
+
+
 ### 2026-11-12 — Large recording upload validation
 
 - A real multi-hour Voice Memos file exceeded the original 60-second request
@@ -85,6 +116,12 @@
 - Validation update: `python -m pytest -q` passed with 23 tests after adding dashboard status coverage, CLI parser coverage, cron schedule/remove coverage, selected-day run coverage, log summary coverage, and tmp cleanup coverage.
 
 ## Lessons Learned
+
+- A complete course needs a different derivative from an analytical report: paragraph
+  coverage cannot prove semantic completeness. Review exact units, quantities, subjects,
+  examples and correction relationships against the full source, and keep factual
+  verification and original-audio listening as separate statuses.
+
 
 
 - Keep the sync source restricted to Voice Memos. Expanding to other audio sources changes privacy and consent assumptions.
