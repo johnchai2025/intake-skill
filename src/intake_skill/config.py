@@ -8,7 +8,9 @@ from pathlib import Path
 DEFAULT_SOURCE_DIR = "~/Library/Group Containers/group.com.apple.VoiceMemos.shared/Recordings/"
 VALID_RUNTIME_MODES = ("cloud", "local")
 VALID_CLOUD_PROVIDERS = ("gemini", "openai")
+VALID_ASR_PROVIDERS = (*VALID_CLOUD_PROVIDERS, "bailian")
 DEFAULT_CLOUD_ASR_MODELS = {
+    "bailian": "qwen-audio-3.1-asr-flash-filetrans",
     "gemini": "gemini-3.8-flash",
     "openai": "gpt-4o-transcribe",
 }
@@ -32,6 +34,9 @@ class IntakeConfig:
     cloud_base_url: str | None = None
     cloud_chunk_seconds: int = DEFAULT_CLOUD_CHUNK_SECONDS
     cloud_language_codes: tuple[str, ...] = ()
+    cloud_asr_provider: str = "gemini"
+    cloud_report_provider: str = "gemini"
+    cloud_asr_base_url: str | None = None
 
 
 def package_root() -> Path:
@@ -95,8 +100,15 @@ def load_config(
     if cloud_provider not in VALID_CLOUD_PROVIDERS:
         raise ValueError(f"INTAKE_CLOUD_PROVIDER must be one of {VALID_CLOUD_PROVIDERS}, got: {cloud_provider!r}")
 
-    cloud_asr_model = (os.environ.get("INTAKE_CLOUD_ASR_MODEL") or "").strip() or DEFAULT_CLOUD_ASR_MODELS[cloud_provider]
-    cloud_report_model = (os.environ.get("INTAKE_CLOUD_REPORT_MODEL") or "").strip() or DEFAULT_CLOUD_REPORT_MODELS[cloud_provider]
+    asr_provider = (os.environ.get("INTAKE_ASR_PROVIDER") or cloud_provider).strip().lower()
+    report_provider = (os.environ.get("INTAKE_REPORT_PROVIDER") or cloud_provider).strip().lower()
+    if asr_provider not in VALID_ASR_PROVIDERS:
+        raise ValueError(f"Unsupported ASR provider: {asr_provider}")
+    if report_provider not in VALID_CLOUD_PROVIDERS:
+        raise ValueError(f"Unsupported report provider: {report_provider}")
+    legacy_asr_model = os.environ.get("INTAKE_CLOUD_ASR_MODEL") if asr_provider == cloud_provider else None
+    cloud_asr_model = (os.environ.get("INTAKE_ASR_MODEL") or legacy_asr_model or "").strip() or DEFAULT_CLOUD_ASR_MODELS[asr_provider]
+    cloud_report_model = (os.environ.get("INTAKE_REPORT_MODEL") or (os.environ.get("INTAKE_CLOUD_REPORT_MODEL") if report_provider == cloud_provider else None) or "").strip() or DEFAULT_CLOUD_REPORT_MODELS[report_provider]
     cloud_base_url = (os.environ.get("INTAKE_CLOUD_BASE_URL") or "").strip() or None
     chunk_seconds = _parse_chunk_seconds(os.environ.get("INTAKE_CLOUD_CHUNK_SECONDS"))
     language_codes = _parse_language_codes(os.environ.get("INTAKE_CLOUD_LANGUAGE_CODES"))
@@ -107,6 +119,9 @@ def load_config(
         repo_root=root,
         runtime_mode=runtime_mode,
         cloud_provider=cloud_provider,
+        cloud_asr_provider=asr_provider,
+        cloud_report_provider=report_provider,
+        cloud_asr_base_url=(os.environ.get("INTAKE_ASR_BASE_URL") or "").strip() or cloud_base_url,
         cloud_asr_model=cloud_asr_model,
         cloud_report_model=cloud_report_model,
         cloud_base_url=cloud_base_url,

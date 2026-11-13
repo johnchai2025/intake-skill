@@ -341,6 +341,9 @@ def transcribe_audio_cloud(
 ) -> tuple[list[dict[str, str]], dict[str, Any]]:
     """Transcribe an audio file via the selected cloud provider and return normalized rows + provenance."""
     norm_provider = provider.strip().lower()
+    if norm_provider == "bailian":
+        from .bailian import transcribe
+        return transcribe(path, model=model, language_codes=language_codes)
     if norm_provider == "gemini":
         selected_model = model or "gemini-3.8-flash"
         client = _ensure_gemini_client()

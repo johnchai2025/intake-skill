@@ -26,9 +26,14 @@ If the user mentions **"本地"**, **"离线"**, **"隐私"**, **"保密"**, **"
 
 ### 2. Default Cloud / Active-Model Branch
 
-When local/offline/private execution is **not** requested, use the cloud-first branch (near-zero MacBook battery draw):
+When local/offline/private execution is **not** requested, use the cloud-first branch (no local ASR model inference; upload and file handling still use battery):
 
 - **Stage 1 (Audio → Durable Transcript)**:
+  - **Bailian configured** (`INTAKE_ASR_PROVIDER=bailian`): use `run-day --asr-only` even on audio-capable hosts. Install the optional `.[bailian]` dependency in the runtime venv. No Bailian CLI or remote bootstrap script is needed. Configure `DASHSCOPE_API_KEY`, or `INTAKE_BAILIAN_KEY_FILE` plus `INTAKE_BAILIAN_KEY_NAME` to read only the authorized field. Never print credentials, signed URLs, or whole environment files.
+    - The default file-transcription model is `qwen-audio-3.1-asr-flash-filetrans`, with diarization disabled and dialect wording retained. Report generation still uses the active host model; `INTAKE_REPORT_PROVIDER` / `INTAKE_REPORT_MODEL` configure the headless alternative independently.
+    - Supported M4A inputs are uploaded without transcoding unless duration/storage limits require splitting. The managed upload ceiling is lower than the model's 2GB limit; do not promise unrestricted file sizes.
+    - Task IDs and raw JSON are retained under `records/<sha>/bailian/`. Rerun the same configuration to resume a known task. An uncertain submission or failed task requires review before paid resubmission; never delete checkpoints just to retry.
+    - Completed cloud input files are deleted with acknowledgement; failed cleanup stays visible in checkpoints. Retry with `bailian-cleanup --date YYYYMMDD` and the same explicit data directory and region/workspace. Pending cloud tasks keep their input available until terminal. This is separate from local intake-copy acceptance.
   - **Audio-capable host agents** (e.g., AntiGravity with an active multimodal model such as Gemini 3.8 Flash) on short/medium recordings when using the session's active model directly:
     1. Sync audio: `python -m intake_skill sync --date YYYYMMDD`
     2. Split long recordings (>15 min) if needed: `python -m intake_skill split-audio --audio <path> --chunk-seconds 900`
@@ -36,7 +41,7 @@ When local/offline/private execution is **not** requested, use the cloud-first b
        `python -m intake_skill save-transcript --date YYYYMMDD --audio <filename> --text-file <tmp_txt> --engine host-agent --model <active_model>`
   - **Text/code-only host agents** (e.g., Codex running Sol, Claude Code) OR **multi-hour full-day batches**:
     - Run `python -m intake_skill run-day --date YYYYMMDD --asr-only` (defaults to `--asr-engine cloud`, using configured `INTAKE_CLOUD_PROVIDER` and `INTAKE_CLOUD_ASR_MODEL`).
-    - Long audio is automatically split into bounded chunks (`ffmpeg`), transcribed verbatim without diarization, and uploaded cloud temp files are deleted immediately in `finally`.
+    - Gemini/OpenAI long audio is split into bounded chunks (`ffmpeg`) and transcribed without diarization. Gemini file deletion is attempted in `finally`; a deletion attempt alone is not proof of removal. Bailian uses the resumable file-transcription path above.
 - **Stage 2 (Durable Transcript → Chinese Analytical Report)**:
   - **Prefer the active host agent's currently selected model**: Read `data/YYYYMMDD/records/<sha256>/transcript.md` and `prompts/smart_postprocess_zh.md`, generate the Chinese analytical Markdown report directly with the current session model (e.g., Gemini 3.8 Flash in AntiGravity, Sol in Codex, Claude in Claude Code), and persist it via:
     `python -m intake_skill save-report --date YYYYMMDD --record <sha256> --report-file <tmp_md> --engine host-agent --model <active_model>`
@@ -49,9 +54,9 @@ When local/offline/private execution is **not** requested, use the cloud-first b
 
 ## Setup and validation
 
-Run `python -m intake_skill doctor` before private audio. Inspect each check: `source_exists`, `ffmpeg_available`, `ffprobe_available`, `data_parent_exists`, cloud SDKs/keys (`google_genai_available`, `openai_available`, `gemini_api_key_configured`, `openai_api_key_configured`), and optional local `mlx_qwen3_asr_available`. `status: ok` alone does not prove access. If system protections prevent reading the Voice Memos directory, explain the error and use user-authorized exported files.
+Run `python -m intake_skill doctor` before private audio. Inspect each check: `source_exists`, `ffmpeg_available`, `ffprobe_available`, `data_parent_exists`, cloud SDKs/keys (`google_genai_available`, `openai_available`, `gemini_api_key_configured`, `openai_api_key_configured`), Bailian SDK/key checks (`dashscope_available`, `bailian_api_key_configured`), and optional local `mlx_qwen3_asr_available`. `status: ok` alone does not prove access. If system protections prevent reading the Voice Memos directory, explain the error and use user-authorized exported files.
 
-Use the repository venv; never install globally. Install `.[dev,cloud]` for cloud API support (and `.[qwen-asr]` only if local MLX mode is needed). Before processing real recordings after installation or pipeline changes, validate on a synthetic, non-private sample:
+Use the repository venv; never install globally. Install `.[dev,bailian]` for Bailian or `.[dev,cloud]` for cloud API support (and `.[qwen-asr]` only if local MLX mode is needed). Before processing real recordings after installation or pipeline changes, validate on a synthetic, non-private sample:
 
 ```bash
 python -m intake_skill make-sample-audio --output /tmp/intake-check/source/sample.m4a --seconds 3
@@ -69,6 +74,7 @@ Per-file processing writes `data/YYYYMMDD/records/<audio-sha256>/`:
 - `transcript.json`: full ASR rows, `speaker` blank. Do not edit this source in place.
 - `transcript.md`: readable full transcript with segment IDs (`S001`, `S002`, ...), not fabricated timestamps.
 - `report.md`: Chinese analytical derivative, never a replacement for the source.
+- Bailian records additionally retain raw provider responses and task/cleanup checkpoints under `bailian/`. Response hashes are validated before local intake-copy cleanup. ASR completion is not semantic acceptance.
 
 The transcript is atomically saved and checked before report generation. Report failure retains the transcript and audio. After a valid `report.md` is durable, retain the intake audio copy until actual transcript acceptance; keep JSON/Markdown transcripts, metadata, and report. Repeated content reuses its transcript/report. Failed/empty or modified transcript blocks cleanup. Do not claim ASR completeness or accuracy merely because a file is nonempty. Record missing audio intervals and unknown words; request retranscription where needed.
 

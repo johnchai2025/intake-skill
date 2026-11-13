@@ -2,10 +2,56 @@
 
 ## Changelog
 
+### 2026-11-13 — Publication closeout for Bailian ASR
+
+- Corrected the report-provider dotenv example by moving its inline explanation to
+  a separate comment line; kept the existing configuration parser unchanged.
+- Clarified cloud-first installation and per-recording outputs in README, keeping
+  legacy CSV/day-level engines explicitly separate from the default contract.
+- Marked early synthetic validation in the Bailian handoff as a historical phase,
+  distinct from subsequent requested real-recording processing.
+- Revalidated the approved source snapshot in a temporary copy: all 75 offline
+  tests passed; the enabled dotenv example parsed successfully. External model
+  requests and reads of private inputs were blocked during these checks.
+- Kept operator configuration, recordings, business artifacts, schedules and old
+  global clones unchanged. No provider fallback or audio-retention policy changed.
+- Lesson: executable configuration examples must match the actual dotenv parser;
+  preserve validation stages so later evidence does not rewrite earlier limits.
+
+### 2026-11-12 — Large recording upload validation
+
+- A real multi-hour Voice Memos file exceeded the original 60-second request
+  timeout during upload. Two complete cloud-file queries found no matching
+  uploaded file; no transcription task had been submitted. Preserved the
+  original checkpoint and recorded the explicit recovery decision.
+- Increased only the file upload request timeout to 600 seconds. Both requested
+  recordings then completed, with raw results retained and cloud input deletion
+  acknowledged. The 17 Bailian regression tests passed.
+- Lesson: short synthetic audio validates the protocol, not long-file upload
+  latency. Reconcile uncertain uploads before retrying; never silently resubmit
+  an uncertain paid transcription job.
+
+
+
+
+### 2026-11-12 — Bailian ASR adapter
+
+- Added the official DashScope 2.x file-transcription backend, blank speakers,
+  dialect-preserving requests, no local inference and no implicit model fallback.
+- Added independent ASR/report provider configuration while retaining legacy settings.
+- Added per-recording task checkpoints, original response JSON with integrity hashes,
+  acknowledged cloud input cleanup and `bailian-cleanup` retries.
+- Preserve normal M4A input bytes; split only when duration or managed storage limits require it.
+- Validation: offline suite and synthetic live validation are recorded in `docs/bailian-handoff.md`.
+- Lesson learned: upload limits differ from ASR model limits. A client timeout does not
+  cancel a remote task; keep the input until terminal, resume the saved ID, and block
+  ambiguous submissions instead of silently incurring a second paid task.
+
+
 ### Local transcript retention revision
 
 - Persist full JSON/Markdown transcripts and source fingerprints before report generation.
-- Replace recursive smart cleanup with verified one-file deletion after `transcript.md` and `report.md` are durable.
+- Replace recursive smart cleanup with verified one-file deletion only after explicit transcript acceptance; a durable transcript or report alone does not authorize cleanup.
 - Add explicitly ordered event grouping, preserving recording boundaries.
 - Keep Chinese reporting and distinguish source retention from readable de-duplication.
 - Move smart report generation from Claude CLI to Codex CLI while retaining the per-recording Chinese report contract.
@@ -39,6 +85,7 @@
 - Validation update: `python -m pytest -q` passed with 23 tests after adding dashboard status coverage, CLI parser coverage, cron schedule/remove coverage, selected-day run coverage, log summary coverage, and tmp cleanup coverage.
 
 ## Lessons Learned
+
 
 - Keep the sync source restricted to Voice Memos. Expanding to other audio sources changes privacy and consent assumptions.
 - The transcript CSV schema is an external contract: exactly `speaker,content`, with blank speaker values unless a future explicit requirement changes that boundary.

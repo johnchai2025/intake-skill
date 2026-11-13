@@ -300,6 +300,8 @@ def run_smart_per_file(
     language_codes: tuple[str, ...] = (),
     report_engine: str = "codex",
     asr_only: bool = False,
+    report_provider: str | None = None,
+    report_base_url: str | None = None,
 ) -> dict[str, object]:
     """Archive durable transcripts and optionally generate per-file Chinese reports; retain audio until acceptance."""
     from .asr import audio_files_for_day, transcribe_one_with_metadata
@@ -354,9 +356,9 @@ def run_smart_per_file(
                         text,
                         day,
                         smart_template_text(),
-                        provider=cloud_provider,
+                        provider=report_provider or cloud_provider,
                         model=cloud_report_model,
-                        base_url=cloud_base_url,
+                        base_url=report_base_url if report_provider else cloud_base_url,
                     )
                     save_report(
                         data_dir,

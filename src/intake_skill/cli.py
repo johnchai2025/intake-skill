@@ -108,6 +108,10 @@ def build_parser() -> argparse.ArgumentParser:
     save_rp.add_argument("--engine", default="host-agent", help="Report engine label. Default: host-agent")
     save_rp.add_argument("--model", default=None, help="Model name used for report generation (e.g. gemini-3.8-flash, sol)")
 
+    cleanup = subparsers.add_parser("bailian-cleanup", help="Retry cleanup of completed Bailian uploads without resubmitting ASR")
+    add_common_paths(cleanup)
+    cleanup.add_argument("--date", required=True)
+
     doctor = subparsers.add_parser("doctor", help="Check local environment, cloud SDKs, and paths")
     add_common_paths(doctor)
 
@@ -121,7 +125,7 @@ def build_parser() -> argparse.ArgumentParser:
     asr.add_argument("--date", default=today(), help="Day to transcribe as YYYYMMDD")
     asr.add_argument("--engine", choices=["cloud", "mlx", "mock"], default=None, help="ASR engine (default: INTAKE_RUNTIME_MODE, normally cloud)")
     asr.add_argument("--local", action="store_true", help="Explicitly use local MLX Qwen3 ASR instead of cloud")
-    asr.add_argument("--cloud-provider", choices=["gemini", "openai"], default=None, help="Cloud ASR provider override")
+    asr.add_argument("--cloud-provider", choices=["gemini", "openai", "bailian"], default=None, help="Cloud ASR provider override")
     asr.add_argument("--cloud-model", default=None, help="Cloud ASR model name override")
     asr.add_argument("--mock-text", default=None, help="Use this exact content for each mock transcript row")
 
@@ -140,6 +144,8 @@ def build_parser() -> argparse.ArgumentParser:
     run_day.add_argument("--postprocess-engine", choices=["mock", "codex", "claude", "smart", "cloud"], default="smart")
     run_day.add_argument("--asr-only", action="store_true", help="Stop after durable transcript archive so the active host model can generate Stage 2 reports")
     run_day.add_argument("--cloud-provider", choices=["gemini", "openai"], default=None, help="Cloud provider override")
+    run_day.add_argument("--asr-provider", choices=["gemini", "openai", "bailian"], default=None)
+    run_day.add_argument("--report-provider", choices=["gemini", "openai"], default=None)
     run_day.add_argument("--cloud-asr-model", default=None, help="Cloud ASR model name override")
     run_day.add_argument("--cloud-report-model", default=None, help="Cloud report model name override")
     run_day.add_argument("--mock-text", default=None, help="Use this exact content for mock ASR during run-day")
@@ -168,6 +174,14 @@ def _module_available(module_name: str) -> bool:
         return False
 
 
+def _bailian_key_configured() -> bool:
+    from .bailian import credential
+    try:
+        return bool(credential())
+    except (OSError, ValueError, RuntimeError):
+        return False
+
+
 def doctor_payload(source: str | None = None, data_dir: str | None = None, repo_root: str | None = None) -> dict[str, object]:
     config = load_config(source, data_dir, repo_root)
     data_parent = config.data_dir if config.data_dir.exists() else config.data_dir.parent
@@ -182,6 +196,8 @@ def doctor_payload(source: str | None = None, data_dir: str | None = None, repo_
         "claude_available": shutil.which("claude") is not None,
         "google_genai_available": _module_available("google.genai"),
         "openai_available": _module_available("openai"),
+        "dashscope_available": _module_available("dashscope"),
+        "bailian_api_key_configured": _bailian_key_configured(),
         "mlx_qwen3_asr_available": _module_available("mlx_qwen3_asr"),
         "gemini_api_key_configured": bool((os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or "").strip()),
         "openai_api_key_configured": bool((os.environ.get("OPENAI_API_KEY") or "").strip()),
@@ -195,6 +211,8 @@ def doctor_payload(source: str | None = None, data_dir: str | None = None, repo_
         "runtime_config": {
             "default_runtime_mode": config.runtime_mode,
             "cloud_provider": config.cloud_provider,
+            "asr_provider": config.cloud_asr_provider,
+            "report_provider": config.cloud_report_provider,
             "cloud_asr_model": config.cloud_asr_model,
             "cloud_report_model": config.cloud_report_model,
             "cloud_chunk_seconds": config.cloud_chunk_seconds,
@@ -205,6 +223,9 @@ def doctor_payload(source: str | None = None, data_dir: str | None = None, repo_
 
 def run(args: argparse.Namespace) -> dict[str, object]:
     config = load_config(args.source, args.data_dir, args.repo_root)
+    if args.command == "bailian-cleanup":
+        from .bailian import cleanup_day
+        return cleanup_day(config.data_dir, args.date)
     if args.command == "accept-transcript":
         return accept_transcript(config.data_dir, args.date, args.record, args.reviewer, args.note)
     if args.command == "group-recordings":
@@ -263,8 +284,8 @@ def run(args: argparse.Namespace) -> dict[str, object]:
         return sync_voice_memos(config.source_dir, config.data_dir, dry_run=args.dry_run, day=args.date)
     if args.command == "asr":
         resolved_engine = _resolve_asr_engine(args.engine, args.local, config)
-        cloud_provider = args.cloud_provider or config.cloud_provider
-        cloud_model = args.cloud_model or (None if args.cloud_provider and args.cloud_provider != config.cloud_provider else config.cloud_asr_model)
+        cloud_provider = args.cloud_provider or config.cloud_asr_provider
+        cloud_model = args.cloud_model or (None if args.cloud_provider and args.cloud_provider != config.cloud_asr_provider else config.cloud_asr_model)
         return run_asr(
             config.data_dir,
             args.date,
@@ -274,11 +295,11 @@ def run(args: argparse.Namespace) -> dict[str, object]:
             cloud_model=cloud_model,
             chunk_seconds=config.cloud_chunk_seconds,
             language_codes=config.cloud_language_codes,
-            base_url=config.cloud_base_url,
+            base_url=config.cloud_asr_base_url,
         )
     if args.command == "postprocess":
-        cloud_provider = args.cloud_provider or config.cloud_provider
-        cloud_model = args.cloud_model or (None if args.cloud_provider and args.cloud_provider != config.cloud_provider else config.cloud_report_model)
+        cloud_provider = args.cloud_provider or config.cloud_report_provider
+        cloud_model = args.cloud_model or (None if args.cloud_provider and args.cloud_provider != config.cloud_report_provider else config.cloud_report_model)
         return run_postprocess(
             config.data_dir,
             args.date,
@@ -289,10 +310,10 @@ def run(args: argparse.Namespace) -> dict[str, object]:
         )
     if args.command == "run-day":
         resolved_asr = _resolve_asr_engine(args.asr_engine, args.local, config)
-        cloud_provider = args.cloud_provider or config.cloud_provider
-        provider_changed = bool(args.cloud_provider and args.cloud_provider != config.cloud_provider)
-        cloud_asr_model = args.cloud_asr_model or (None if provider_changed else config.cloud_asr_model)
-        cloud_report_model = args.cloud_report_model or (None if provider_changed else config.cloud_report_model)
+        cloud_provider = args.asr_provider or args.cloud_provider or config.cloud_asr_provider
+        report_provider = args.report_provider or args.cloud_provider or config.cloud_report_provider
+        cloud_asr_model = args.cloud_asr_model or (None if cloud_provider != config.cloud_asr_provider else config.cloud_asr_model)
+        cloud_report_model = args.cloud_report_model or (None if report_provider != config.cloud_report_provider else config.cloud_report_model)
 
         sync_summary = sync_voice_memos(config.source_dir, config.data_dir, dry_run=args.dry_run_sync, day=args.date)
         if args.postprocess_engine in ("smart", "cloud"):
@@ -305,11 +326,13 @@ def run(args: argparse.Namespace) -> dict[str, object]:
                 cloud_provider=cloud_provider,
                 cloud_asr_model=cloud_asr_model,
                 cloud_report_model=cloud_report_model,
-                cloud_base_url=config.cloud_base_url,
+                cloud_base_url=config.cloud_asr_base_url,
                 chunk_seconds=config.cloud_chunk_seconds,
                 language_codes=config.cloud_language_codes,
                 report_engine=report_engine,
                 asr_only=args.asr_only,
+                report_provider=report_provider,
+                report_base_url=config.cloud_base_url,
             )
             return {
                 "command": "run-day",
@@ -326,7 +349,7 @@ def run(args: argparse.Namespace) -> dict[str, object]:
             cloud_model=cloud_asr_model,
             chunk_seconds=config.cloud_chunk_seconds,
             language_codes=config.cloud_language_codes,
-            base_url=config.cloud_base_url,
+            base_url=config.cloud_asr_base_url,
         )
         if args.asr_only:
             return {
@@ -340,7 +363,7 @@ def run(args: argparse.Namespace) -> dict[str, object]:
             config.data_dir,
             args.date,
             engine=args.postprocess_engine,
-            cloud_provider=cloud_provider,
+            cloud_provider=report_provider,
             cloud_model=cloud_report_model,
             cloud_base_url=config.cloud_base_url,
         )

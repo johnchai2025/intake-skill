@@ -1,6 +1,6 @@
 # Intake Skill
 
-Local customization: default execution uses the active host/cloud model (`--asr-engine cloud`, multi-provider Gemini or OpenAI-compatible) for low battery drain, while explicit `--local` (`--asr-engine mlx`) runs local MLX Qwen3 ASR (`Qwen/Qwen3-ASR-1.7B`) when offline/privacy-local processing is requested. Durable full transcripts and Chinese reports live in `data/YYYYMMDD/records/<sha256>/`. After actual transcript acceptance, the corresponding verified intake audio copy is deleted; the Voice Memos original is never targeted. See `skills/skill_intake.md` for current branching and smart behavior.
+Local customization: default execution uses the active host/cloud model (`--asr-engine cloud`, configured Bailian, Gemini, or OpenAI-compatible provider) for low battery drain, while explicit `--local` (`--asr-engine mlx`) runs local MLX Qwen3 ASR (`Qwen/Qwen3-ASR-1.7B`) when offline/privacy-local processing is requested. Durable full transcripts and Chinese reports live in `data/YYYYMMDD/records/<sha256>/`. After actual transcript acceptance, the corresponding verified intake audio copy is deleted; the Voice Memos original is never targeted. See `skills/skill_intake.md` for current branching and smart behavior.
 
 Intake Skill turns Apple Voice Memos that have already synced to a Mac into dated local intake artifacts: normalized audio files, transcript CSVs, daily Markdown and HTML reports, and meeting-note Markdown files.
 
@@ -10,13 +10,13 @@ This repo is meant to be installed by an AI agent as a project-local skill, not 
 https://github.com/grapeot/intake-skill
 ```
 
-Ask it: "Install this repo for me: https://github.com/grapeot/intake-skill". The agent should clone the repo under the current folder, normally at `skills/intake-skill`, install Python dependencies, install `mlx-qwen3-asr`, tell the user that the first speech-model download may take a little while, transcribe synthetic sample audio, run sync, ASR, and Codex postprocessing end to end, show where the sample outputs were written, and then explain the optional nightly automatic run in plain language.
+Ask it: "Install this repo for me: https://github.com/grapeot/intake-skill". The agent should clone the repo under the current folder, normally at `skills/intake-skill`, install the optional dependencies for the selected cloud provider, validate the workflow on synthetic sample audio, show where the sample outputs were written, and then explain the optional nightly automatic run in plain language. Install `mlx-qwen3-asr` and download its speech model only when the user explicitly chooses local processing; explain the first model download and power requirements before that validation.
 
 The detailed installer and operating guide lives in [`skills/skill_intake.md`](skills/skill_intake.md). Human readers normally do not need to run commands from this README; the skill file contains the exact playbook an AI agent should follow.
 
 ## What It Does
 
-Intake Skill is intentionally narrow. It reads Apple Voice Memos files from the standard macOS Voice Memos container, copies or converts them into `data/YYYYMMDD/`, transcribes them into `transcript_YYYYMMDD.csv`, and generates daily artifacts from that transcript.
+Intake Skill is intentionally narrow. It reads Apple Voice Memos files from the standard macOS Voice Memos container, copies or converts them into `data/YYYYMMDD/`, archives full per-recording transcripts and source fingerprints, and produces Chinese analytical reports through the active host agent or the selected headless backend. Legacy CSV and day-level report engines remain available as explicit alternatives.
 
 It does not record microphone audio. It does not add non-Voice-Memos intake. It does not perform speaker recognition, diarization, reference voice matching, or participant attribution.
 
@@ -45,20 +45,26 @@ Most operators use one of two modes:
 - manual mode: run `run-day` when they want the latest Voice Memos processed
 - scheduled mode: install cron once, then use the dashboard to monitor status and trigger manual catch-up runs when needed
 
-Generated files live under:
+The default durable per-recording outputs live under:
 
 ```text
 data/YYYYMMDD/
-  YYYYMMDD_HHMM_watch.m4a
-  transcript_YYYYMMDD.csv
-  daily_YYYYMMDD.md
-  daily_YYYYMMDD.html
-  meetings/*.md
+  YYYYMMDD_HHMMSS_watch.m4a  # retained until explicit transcript acceptance
+  records/<audio-sha256>/
+    source.json
+    transcript.json
+    transcript.md
+    report.md                # created in Stage 2
+    bailian/                 # Bailian checkpoints and raw responses, when used
 ```
+
+Explicit legacy CSV/day-level engines instead write `transcript_YYYYMMDD.csv`,
+`daily_YYYYMMDD.md`, `daily_YYYYMMDD.html`, and `meetings/*.md` inside the day
+directory. These are not the default per-recording output contract. Analytical reports never trigger audio-copy acceptance.
 
 ## Runtime Boundary
 
-Cloud ASR (`--asr-engine cloud`, supporting Gemini via `google-genai` and OpenAI-compatible APIs) and active host-model synthesis (`split-audio` / `save-transcript` / `save-report`) are the default path to avoid laptop battery drain. Local MLX Qwen3 ASR (`--local` / `--asr-engine mlx`) runs `Qwen/Qwen3-ASR-1.7B` locally only when explicitly requested (e.g. offline or privacy-sensitive recordings; plug in AC power for multi-hour audio). Codex and cloud API postprocessing remain available for headless batch runs.
+Cloud ASR (`--asr-engine cloud`, supporting Bailian via `dashscope`, Gemini via `google-genai`, and OpenAI-compatible APIs) and active host-model synthesis (`split-audio` / `save-transcript` / `save-report`) are the default path to avoid laptop battery drain. Local MLX Qwen3 ASR (`--local` / `--asr-engine mlx`) runs `Qwen/Qwen3-ASR-1.7B` locally only when explicitly requested (e.g. offline or privacy-sensitive recordings; plug in AC power for multi-hour audio). Codex and cloud API postprocessing remain available for headless batch runs.
 
 The nightly automatic run is optional and should be enabled only after the operator confirms it. If enabled, the Mac must stay awake at the scheduled time, remain plugged in or otherwise powered, and Voice Memos must keep syncing often enough for new recordings to appear locally.
 
@@ -107,3 +113,13 @@ The dashboard uses a per-server CSRF token for state-changing actions and serves
 ## For AI Agents
 
 Use [`skills/skill_intake.md`](skills/skill_intake.md) as the source of truth for installation, verification, operation, debugging, command reference, and artifact contracts.
+
+## Bailian cloud transcription
+
+The existing workflow can use Bailian for Stage 1 without local ASR inference.
+Use the project-local runtime and follow `skills/skill_intake.md`; install `.[bailian]`,
+configure `INTAKE_ASR_PROVIDER=bailian`, and supply the API key locally.
+The Bailian CLI is not required. Stage 2 reports continue using the active host agent,
+or an independently configured cloud report provider. Completed input uploads have
+tracked cleanup; interrupted tasks resume from persisted IDs. Full source transcripts
+and raw results survive local intake-copy acceptance.

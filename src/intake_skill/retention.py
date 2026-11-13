@@ -1,6 +1,7 @@
 """Durable transcripts and narrowly scoped cleanup of processed intake audio copies."""
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -48,6 +49,19 @@ def archive_recording(
     sha = digest(audio)
     folder = audio.parent / "records" / sha
     folder.mkdir(parents=True, exist_ok=True)
+    with (folder / ".archive.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise RuntimeError("Another process is archiving this recording") from exc
+        return _archive_recording_unlocked(audio, folder, sha, transcribe, metadata_extra)
+
+
+def _archive_recording_unlocked(
+    audio: Path, folder: Path, sha: str,
+    transcribe: Callable[[], list[dict[str, str]]],
+    metadata_extra: dict[str, Any] | None,
+) -> Path:
     metadata = folder / "source.json"
     if metadata.exists():
         validate(folder)
@@ -86,6 +100,12 @@ def validate(folder: Path) -> dict[str, Any]:
     for filename, key in [("transcript.json", "transcript_sha256"), ("transcript.md", "markdown_sha256")]:
         if digest(folder / filename) != info[key]:
             raise ValueError("Transcript changed: review before cleanup")
+    for artifact in info.get("bailian_responses", []):
+        raw_path = Path(artifact["path"])
+        if not raw_path.resolve().is_relative_to(folder.resolve()) or raw_path.is_symlink():
+            raise ValueError("Unsafe Bailian raw response path")
+        if digest(raw_path) != artifact["sha256"]:
+            raise ValueError("Bailian raw response changed: review before cleanup")
     return info
 
 
