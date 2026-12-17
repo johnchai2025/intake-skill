@@ -72,7 +72,13 @@ def completed_archive_exists(destination: Path) -> bool:
 def discover_voice_memos(source_dir: Path) -> list[Path]:
     if not source_dir.exists():
         return []
-    files = [path for path in source_dir.rglob("*") if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS]
+    files = [
+        path
+        for path in source_dir.rglob("*")
+        if path.is_file()
+        and path.suffix.lower() in SUPPORTED_EXTENSIONS
+        and "ApplicationAssets" not in path.relative_to(source_dir).parts
+    ]
     return sorted(files, key=lambda item: (recording_timestamp(item), str(item)))
 
 
